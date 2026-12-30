@@ -142,21 +142,28 @@ class NabdAccessibility : AccessibilityService() {
         if (node == null) {
             val root = runCatching { rootInActiveWindow }.getOrNull()
             val scroller = firstScrollable(root, 0)
-            val moved = if (scroller != null && pages < 4) {
-                runCatching { scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }
-                    .getOrDefault(false)
-            } else false
-            if (moved) {
-                main.postDelayed({ runCatching { lookFor(text, pages + 1, onResult) } }, 350)
+            if (scroller != null && pages < 4) {
+                // One visible step per page: the cursor goes to the list, the list moves, and
+                // only then does the search carry on. Nothing jumps.
+                val sr = Rect()
+                scroller.getBoundsInScreen(sr)
+                moveCursor(
+                    sr.centerX().toFloat(), sr.centerY().toFloat(), sr.height().toFloat(),
+                    CursorView.Kind.SCROLL, stepNumber(pages)
+                ) {
+                    val moved = runCatching {
+                        scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    }.getOrDefault(false)
+                    main.postDelayed({
+                        runCatching {
+                            if (moved) lookFor(text, pages + 1, onResult)
+                            else miss(text, pages, onResult)
+                        }
+                    }, 420)
+                }
                 return
             }
-            val dm = resources.displayMetrics
-            showMiss(dm.widthPixels / 2f, dm.heightPixels / 2f)
-            onResult(
-                false,
-                if (pages > 0) "مش لاقي «$text» بعد ما نزلت $pages صفحة"
-                else "مش لاقي حاجة اسمها $text على الشاشة"
-            )
+            miss(text, pages, onResult)
             return
         }
         val r = Rect()
@@ -164,7 +171,7 @@ class NabdAccessibility : AccessibilityService() {
         // The ring closes to the size of the thing it is about to press, never over the text.
         val cx = r.centerX().toFloat()
         val cy = r.centerY().toFloat()
-        moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TAP, null) {
+        moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TAP, stepNumber(pages)) {
             dispatchTap(cx, cy) { ok ->
                 if (ok) onResult(true, "دوست على " + (node.text?.toString() ?: node.contentDescription?.toString() ?: text) + cursorHint())
                 else {
@@ -173,6 +180,21 @@ class NabdAccessibility : AccessibilityService() {
                 }
             }
         }
+    }
+
+    /** The step's own number, the way the reference prints it on the cursor. */
+    private fun stepNumber(index: Int): String =
+        arrayOf("١", "٢", "٣", "٤", "٥").getOrElse(index) { "•" }
+
+    /** «الهدف مش موجود»: the cursor shows its question mark where the thing should have been. */
+    private fun miss(text: String, pages: Int, onResult: (Boolean, String) -> Unit) {
+        val dm = resources.displayMetrics
+        showMiss(dm.widthPixels / 2f, dm.heightPixels / 2f)
+        onResult(
+            false,
+            (if (pages > 0) "مش لاقي «$text» بعد ما نزلت $pages صفحة"
+            else "مش لاقي حاجة اسمها $text على الشاشة") + cursorHint()
+        )
     }
 
     /** One tap at an exact point, after the cursor has visibly arrived there. */
