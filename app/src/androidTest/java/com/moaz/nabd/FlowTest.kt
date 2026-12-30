@@ -24,8 +24,10 @@ class FlowTest {
 
     private fun start() {
         dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
+        assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 20_000))
+        dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
         assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 25_000))
-        Thread.sleep(500)
+        Thread.sleep(800)
     }
 
     private fun type(text: String) {
