@@ -54,6 +54,13 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+    testOptions {
+        // The tests print their number tables; without this they stay inside the report XML
+        // that CI never uploads, and the log says only that the test passed.
+        unitTests.all {
+            it.testLogging { showStandardStreams = true }
+        }
+    }
 }
 
 dependencies {
