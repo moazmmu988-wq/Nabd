@@ -845,6 +845,8 @@ class NabdBrain(
         Egyptian.Kind.MUTE -> CommandResult(true, "تم التنفيذ • الصوت", Device.mute(ctx), Gold)
         Egyptian.Kind.MUSIC -> CommandResult(true, "تم التنفيذ • الموسيقى", Device.media(ctx, step.target), Gold)
         Egyptian.Kind.PREFERENCE -> rememberPreference(step.target.ifBlank { step.original })
+        Egyptian.Kind.SEND -> prepareMessage(step.target, step.extra)
+        Egyptian.Kind.CONFIRM -> sendPending()
         Egyptian.Kind.COPY -> copyToClipboard(step.original)
         Egyptian.Kind.PASTE -> pasteFromClipboard()
         Egyptian.Kind.HOME -> onScreen("الرئيسية") { NabdAccessibility.homeBlocking() }
@@ -1065,6 +1067,48 @@ class NabdBrain(
         }
         val (ok, said) = Device.callNow(ctx, number)
         return CommandResult(ok, if (ok) "تم التنفيذ • اتصال" else "مقدرتش أتصل", said, if (ok) Success else Danger)
+    }
+
+    /**
+     * «ابعت واتساب لروري إني جاي»: it works out who and what, then stops and asks. Nothing is
+     * sent in his name until he says yes, and even then the last press is his.
+     */
+    private fun prepareMessage(contact: String, message: String): CommandResult {
+        if (contact.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أبعت لمين؟ قول «ابعت واتساب لروري إني جاي».", Amber)
+        }
+        if (message.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أقول له إيه؟ قول الرسالة بعد الاسم.", Amber)
+        }
+        val number = runCatching { Device.numberFor(ctx, contact) }.getOrNull()
+        if (number == null) {
+            return CommandResult(
+                true, "محتاج أعرف",
+                "مش عارف رقم «$contact». قول الرقم وأنا أجهّز الرسالة، أو خلي التطبيق يقرا جهات الاتصال.",
+                Amber
+            )
+        }
+        Pending.save(ctx, number, contact, message)
+        return CommandResult(
+            true, "محتاج تأكيد",
+            "هجهّز رسالة لـ$contact: «$message». أأكد؟", Amber
+        )
+    }
+
+    /** The yes. Then the chat opens with the words already in it, and he presses send. */
+    private fun sendPending(): CommandResult {
+        val pending = Pending.take(ctx)
+            ?: return CommandResult(true, "محتاج أعرف", "مفيش رسالة مستنية تأكيد.", Amber)
+        val (number, contact, message) = pending
+        val ok = openWhatsApp(number, message)
+        return if (ok) {
+            CommandResult(
+                true, "تم التنفيذ • واتساب",
+                "فتحت واتساب لـ$contact والرسالة مكتوبة. دوس إرسال.", Success
+            )
+        } else {
+            CommandResult(false, "مقدرتش أفتح", "واتساب مش متثبت على الجهاز", Danger)
+        }
     }
 
     private fun copyToClipboard(text: String): CommandResult {
@@ -1434,8 +1478,11 @@ class NabdBrain(
         runCatching { ctx.startActivity(i) }
     }
 
-    private fun openWhatsApp(number: String?): Boolean {
-        val url = if (number != null) "https://wa.me/$number" else "https://wa.me/"
+    private fun openWhatsApp(number: String?, text: String? = null): Boolean {
+        var url = if (number != null) "https://wa.me/$number" else "https://wa.me/"
+        if (!text.isNullOrBlank()) {
+            url += "?text=" + runCatching { java.net.URLEncoder.encode(text, "UTF-8") }.getOrDefault("")
+        }
         val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching { ctx.startActivity(i) }.isSuccess
     }

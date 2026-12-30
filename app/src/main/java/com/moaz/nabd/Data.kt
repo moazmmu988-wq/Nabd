@@ -365,3 +365,40 @@ object AppUse {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, "{}").apply()
     }
 }
+
+
+/**
+ * الرسالة المستنية تأكيده. مفيش رسالة بتخرج باسمه من غير «أكد».
+ */
+object Pending {
+    private const val PREFS = "nabd_pending"
+    private const val KEY = "one"
+
+    fun save(ctx: Context, number: String, contact: String, message: String) {
+        runCatching {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(
+                KEY,
+                JSONObject().put("number", number).put("contact", contact).put("message", message).toString()
+            ).apply()
+        }
+    }
+
+    /** The pending message, and it is gone the moment it is read: one yes, one message. */
+    fun take(ctx: Context): Triple<String, String, String>? {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY, null) ?: return null
+        prefs.edit().remove(KEY).apply()
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return Triple(o.optString("number"), o.optString("contact"), o.optString("message"))
+    }
+
+    fun peek(ctx: Context): Triple<String, String, String>? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return Triple(o.optString("number"), o.optString("contact"), o.optString("message"))
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+    }
+}
