@@ -174,6 +174,44 @@ class NabdAccessibility : AccessibilityService() {
         if (!sent) onDone(false)
     }
 
+    /**
+     * Typing: the field he named, or the one already focused. The cursor goes there first, blue,
+     * and the text lands the moment it arrives.
+     */
+    fun typeText(where: String, what: String, onResult: (Boolean, String) -> Unit) {
+        val field = if (where.isBlank()) firstEditable(null, 0) else findNode(where) ?: firstEditable(null, 0)
+        if (field == null) {
+            onResult(false, "مفيش خانة كتابة على الشاشة")
+            return
+        }
+        val r = Rect()
+        field.getBoundsInScreen(r)
+        val cx = r.centerX().toFloat()
+        val cy = r.centerY().toFloat()
+        moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TYPE, null) {
+            val args = android.os.Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, what)
+            }
+            var ok = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+            if (!ok) {
+                runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+                ok = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+            }
+            onResult(ok, if (ok) "كتبت «$what»" else "مقدرتش أكتب في الخانة دي")
+        }
+    }
+
+    private fun firstEditable(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+        val n = node ?: runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        if (depth > 24) return null
+        if (n.isEditable && n.isVisibleToUser) return n
+        for (i in 0 until n.childCount) {
+            val hit = firstEditable(runCatching { n.getChild(i) }.getOrNull(), depth + 1)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
     /** One page at a time, on whatever scrolls. */
     fun scrollPage(down: Boolean, onResult: (Boolean, String) -> Unit) {
         val root = runCatching { rootInActiveWindow }.getOrNull()
@@ -322,6 +360,24 @@ class NabdAccessibility : AccessibilityService() {
         fun tap(text: String, onResult: (Boolean, String) -> Unit) {
             val s = live ?: run { onResult(false, "التحكم مش متشغّل"); return }
             s.main.post { s.tapByText(text, onResult) }
+        }
+
+        fun typeTextBlocking(where: String, what: String, timeoutMs: Long = 6_000): Pair<Boolean, String> {
+            val live = live ?: return false to "التحكم في الفون مش متشغّل"
+            var res: Pair<Boolean, String>? = null
+            val latch = java.util.concurrent.CountDownLatch(1)
+            live.main.post {
+                runCatching { live.typeText(where, what) { ok, msg -> res = ok to msg; latch.countDown() } }
+                    .onFailure { res = false to "حصل خطأ في الكتابة"; latch.countDown() }
+            }
+            latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            return res ?: (false to "الكتابة خدت وقت طويل")
+        }
+
+        fun typeText(where: String, what: String, onResult: (Boolean, String) -> Unit) {
+            val live = live
+            if (live == null) { onResult(false, "التحكم في الفون مش متشغّل"); return }
+            live.typeText(where, what, onResult)
         }
 
         fun scroll(down: Boolean, onResult: (Boolean, String) -> Unit) {

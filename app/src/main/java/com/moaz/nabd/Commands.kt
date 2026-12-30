@@ -382,6 +382,21 @@ class NabdBrain(
             return CommandResult(ok, if (ok) "تم التنفيذ • طلوع" else "مقدرتش أطلع", msg, if (ok) Success else Danger)
         }
 
+        // «اكتب ...» or «اكتب في خانة البحث ...»
+        val write = Regex("^(?:اكتبلي|اكتب|أكتب)\\s+(.+)$").find(text)
+        if (write != null) {
+            if (!NabdAccessibility.connected()) return controlOff()
+            val body = write.groupValues[1].trim()
+            val inField = Regex("^في\\s+(.+?)\\s+(.+)$").find(body)
+            val where = inField?.groupValues?.get(1)?.trim().orEmpty()
+            val what = inField?.groupValues?.get(2)?.trim() ?: body
+            if (what.isBlank()) {
+                return CommandResult(false, "تقصد إيه؟", "أكتب إيه؟ قول «اكتب مرحبا».", Amber)
+            }
+            val (ok, msg) = NabdAccessibility.typeTextBlocking(where, what)
+            return CommandResult(ok, if (ok) "تم التنفيذ • كتابة" else "مقدرتش أكتب", msg, if (ok) Success else Danger)
+        }
+
         if (Regex("(^|\\s)(ارجع|رجوع)(\\s|$)").containsMatchIn(text)) {
             if (!NabdAccessibility.connected()) return controlOff()
             val (ok, msg) = NabdAccessibility.backBlocking()
