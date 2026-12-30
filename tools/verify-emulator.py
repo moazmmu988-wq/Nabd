@@ -312,6 +312,12 @@ def main():
     # by pressing it, and nothing can answer it as a status.
     shell("am", "start", "-W", "-n", "com.moaz.nabd/.MainActivity")
     time.sleep(3.0)
+    # The strip is read before the press, because the press changes the tab and the strip is
+    # only on the home tab.
+    shot("06a-home-before-press")
+    before = dump("before-press")
+    note("history strip before the press = %s (%d rows)"
+         % ("آخر الأوامر" in before, before.count('content-desc="last:')))
     broadcast("دوس على المصاريف")
     burst("06-cursor-and-tap", 16.0, every=0.3)
     shot("06b-after-tap")
