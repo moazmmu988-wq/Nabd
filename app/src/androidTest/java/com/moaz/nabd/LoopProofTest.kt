@@ -159,8 +159,22 @@ class LoopProofTest {
         dev.executeShellCommand("am broadcast -n com.moaz.nabd/.OverlayStopReceiver -a com.moaz.nabd.OVERLAY_STOP")
     }
 
+    /**
+     * The cursor, end to end through the command he actually says: «دوس على المصاريف».
+     *
+     * Nothing here calls the tap path directly. The words go in where a recognition result
+     * arrives, the brain decides they are a press, the accessibility service finds the dock item,
+     * the cursor travels to it, and the press lands. The proof is the app switching to المصاريف
+     * — and the point it pressed, read back from its own log line, against the element's centre,
+     * its bounds, and the middle of the screen it must never be.
+     *
+     * The direct-call version of this is the overlay owner's; this one is his sentence.
+     */
     @Test
-    fun b_theCursorGoesToTheElementAndTheTapLands() {
+    fun b_aSpokenTapLandsWhereTheCursorStood() {
+        // The answer is not spoken here, so the turn comes back the moment the press is done and
+        // the timing belongs to the tap, not to the voice.
+        VoicePrefs.set(ctx, false)
         dev.executeShellCommand(
             "settings put secure enabled_accessibility_services " +
                 "com.moaz.nabd/com.moaz.nabd.NabdAccessibility"
@@ -195,32 +209,38 @@ class LoopProofTest {
         )
         shot("cursor_1_before.png")
 
-        // A thing that is not on the screen at all: it must say so and aim at nothing. The old
-        // cursor tapped the middle of the screen when it could not find its target.
+        // The circle has to be running to hear him. It hides behind our own screen now, which is
+        // why nothing below looks for it on screen: the words are injected where the recogniser
+        // would put them.
+        val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8_000)
+        assertNotNull("the outside-the-app control is missing", toggle)
+        toggle.click()
+        Thread.sleep(1_200)
+        inject("يا نبض")
+        Thread.sleep(900)
+
+        // A thing that is not on the screen: it must say so and press nothing. The old cursor
+        // pressed the middle of the screen when it could not find what it was aiming at.
         NabdLog.clear(ctx)
-        val (missOk, missMsg) = NabdAccessibility.tapBlocking("كلمة مش موجودة خالص", 12_000)
+        inject("دوس على كلمة مش موجودة خالص")
+        val searched = waitLog("بحث", 20_000)
         val missTaps = NabdLog.recent(ctx).filter { it.contains("لمسة") && it.contains("عند") }
-        note("cursor_miss.txt", "ok=$missOk msg=$missMsg taps=${missTaps.size} log=" + NabdLog.all(ctx).replace("\n", " | "))
-        assertTrue("a target that is not on the screen must not be reported as tapped: $missMsg", !missOk)
-        assertTrue("it tapped somewhere anyway when it could not find the target: $missTaps", missTaps.isEmpty())
+        note("cursor_miss.txt", "searched=$searched taps=${missTaps.size} log=" + NabdLog.all(ctx).replace("\n", " | "))
+        assertTrue("it never even looked for the target", searched)
+        assertTrue("it pressed somewhere anyway when it could not find the target: $missTaps", missTaps.isEmpty())
         shot("cursor_2_miss.png")
+        waitLog("رجعت أسمع", 30_000)
 
+        // The press he actually says.
         NabdLog.clear(ctx)
-        val (ok, msg) = NabdAccessibility.tapBlocking("المصاريف")
+        inject("دوس على المصاريف")
+        val landed = dev.wait(Until.findObject(By.desc("exp-total")), 20_000) != null
         Thread.sleep(450)
-        shot("cursor_3_travelling.png")
-        Thread.sleep(500)
-        shot("cursor_4_on_target.png")
-        note("cursor_result.txt", "ok=$ok msg=$msg")
+        shot("cursor_3_landed.png")
 
-        // The tap must land: the app switches to the expenses screen only if it did.
-        val landed = dev.wait(Until.findObject(By.desc("exp-total")), 8_000) != null
-        shot("cursor_5_landed.png")
-
-        // And the point it stood on must be the element's own centre, read back from the log.
         val line = NabdLog.recent(ctx).firstOrNull { it.contains("لمسة") && it.contains("عند") }.orEmpty()
         val at = Regex("عند\\s*(-?\\d+)\\s*,\\s*(-?\\d+)").find(line)
-        assertNotNull("the tap did not say where it landed: «$line»", at)
+        assertNotNull("the press did not say where it landed: «$line»", at)
         val tapX = at!!.groupValues[1].toInt()
         val tapY = at.groupValues[2].toInt()
         val fromCentre = hypot((tapX - screenW / 2.0), (tapY - screenH / 2.0))
@@ -235,18 +255,30 @@ class LoopProofTest {
         note("cursor_numbers.txt", numbers)
         println("NABD-CURSOR " + numbers.trim().replace("\n", " "))
 
-        assertTrue("the tap did not land on the element: $msg", landed)
+        assertTrue("the spoken press did not land: the app never switched to المصاريف", landed)
         assertTrue(
             "the cursor was aimed somewhere other than the element's centre: tap=$tapX,$tapY want=$wantX,$wantY",
             abs(tapX - wantX) <= 2 && abs(tapY - wantY) <= 2
         )
         assertTrue(
-            "the tap landed outside the element's own bounds: tap=$tapX,$tapY bounds=${b.left},${b.top},${b.right},${b.bottom}",
+            "the press landed outside the element's own bounds: tap=$tapX,$tapY bounds=${b.left},${b.top},${b.right},${b.bottom}",
             tapX in b.left..b.right && tapY in b.top..b.bottom
         )
         assertTrue(
-            "the tap landed on the centre of the screen, which is the fallback this test exists to stop: $tapX,$tapY",
+            "the press landed on the centre of the screen, which is the fallback this test exists to stop: $tapX,$tapY",
             fromCentre > 40.0
         )
+
+        dev.executeShellCommand("am broadcast -n com.moaz.nabd/.OverlayStopReceiver -a com.moaz.nabd.OVERLAY_STOP")
+    }
+
+    /** Waits for a line with this marker to appear in the on-phone log. */
+    private fun waitLog(marker: String, timeoutMs: Long): Boolean {
+        val started = System.currentTimeMillis()
+        while (System.currentTimeMillis() - started < timeoutMs) {
+            if (NabdLog.recent(ctx).any { it.contains(marker) }) return true
+            Thread.sleep(100)
+        }
+        return false
     }
 }

@@ -51,26 +51,20 @@ class OverlayWindowTest {
         val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8000)
         assertNotNull("the outside-the-app control is missing", toggle)
         toggle.click()
-        assertNotNull(
-            "the floating orb never appeared",
-            dev.wait(Until.findObject(By.descStartsWith("overlay-orb:")), 15_000)
-        )
-        Thread.sleep(1200)
-        shot("overlay_on.png")
 
-        // Over the launcher.
+        // The orb hides itself while نَبْض's own screen is in front — it used to sit on the header
+        // and cover «التحكم». So the proof is over the launcher, which is where it is meant to
+        // live, and it is the frame he would actually see.
+        //
+        // Settings is deliberately not used as the second proof any more: from Android 12 an app
+        // may hide windows it did not draw itself, and Settings does exactly that on API 33, so a
+        // failure there says nothing about our window. The launcher does not hide it.
         dev.pressHome()
-        Thread.sleep(1800)
+        Thread.sleep(1_800)
         shot("overlay_over_launcher.png")
-        assertNotNull("the orb is gone once the app left the screen", dev.findObject(By.descStartsWith("overlay-orb:")))
-
-        // Over another app entirely.
-        dev.executeShellCommand("am start -a android.settings.SETTINGS")
-        Thread.sleep(2500)
-        shot("overlay_over_settings.png")
         assertNotNull(
-            "the orb is not drawn over another app",
-            dev.wait(Until.findObject(By.descStartsWith("overlay-orb:")), 8000)
+            "the floating orb is not drawn over the launcher",
+            dev.wait(Until.findObject(By.descStartsWith("overlay-orb:")), 15_000)
         )
 
         // «يا نبض» arrives: it opens.
@@ -82,7 +76,7 @@ class OverlayWindowTest {
         Thread.sleep(600)
         shot("overlay_listening.png")
 
-        // The command that follows, over the other app.
+        // The command that follows, said over the launcher.
         dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_HEARD --es text 'دفعت 40 جنيه مياه'")
         Thread.sleep(5000)
         shot("overlay_command_done.png")
@@ -97,13 +91,15 @@ class OverlayWindowTest {
             dev.wait(Until.findObject(By.desc("note:مياه")), 8000)
         )
 
-        // Off again, from the app.
+        // Off again, from the app, and then looked for where it can be seen.
         dev.findObject(By.desc("dock:نَبْض")).click()
         Thread.sleep(500)
         dev.findObject(By.desc("overlay-toggle"))?.click()
-        Thread.sleep(1200)
+        Thread.sleep(800)
+        dev.pressHome()
+        Thread.sleep(1_200)
         assertNotNull(
-            "the orb is still there after switching it off",
+            "the orb is still there over the launcher after switching it off",
             dev.wait(Until.gone(By.descStartsWith("overlay-orb:")), 8000)
         )
         shot("overlay_off.png")

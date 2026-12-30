@@ -32,8 +32,44 @@ class OrbTest {
 
     private fun files(): File = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
 
+    /**
+     * A screenshot that is the frame it claims to be.
+     *
+     * Compose publishes a node's description before the window has been drawn, so waiting for
+     * `orb:<state>` and shooting straight away catches the window that was there before — three
+     * of the six state pictures did exactly that. So the screen is given until it stops changing
+     * before the shutter: every frame here is frozen (the harness pins the motion), so "still"
+     * means "drawn", and a picture that is still moving is never saved under a state's name.
+     */
     private fun shot(name: String) {
+        still()
         dev.takeScreenshot(File(files(), name))
+    }
+
+    private fun sample(bmp: Bitmap): IntArray {
+        val out = IntArray(48 * 48)
+        var i = 0
+        for (y in 0 until 48) {
+            for (x in 0 until 48) {
+                val px = (x * (bmp.width - 1) / 47)
+                val py = (y * (bmp.height - 1) / 47)
+                out[i++] = bmp.getPixel(px, py)
+            }
+        }
+        return out
+    }
+
+    private fun still(timeoutMs: Long = 5_000) {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        var last: IntArray? = null
+        val started = System.currentTimeMillis()
+        while (System.currentTimeMillis() - started < timeoutMs) {
+            val bmp = inst.uiAutomation.takeScreenshot() ?: return
+            val now = sample(bmp)
+            if (last != null && last!!.contentEquals(now)) return
+            last = now
+            Thread.sleep(220)
+        }
     }
 
     private fun launch(mode: String, state: String, freezeAt: Long, tab: String = "home", seed: Boolean = false) {
