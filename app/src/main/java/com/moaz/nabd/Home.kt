@@ -755,6 +755,9 @@ fun HomeTab(
         // Nothing from the last command stays on screen while a new one is running: the card is
         // the answer to what he just asked, so it appears when there is an answer again.
         if (result != null && !orbState.inFlight) ResultCard(result, onUndo)
+        // The three numbers are what he opens the app for: today's spending, what is still open,
+        // what is coming. They come before the history, and above the fold on the first screen.
+        KpiRow(store)
         // History is a different thing from the answer: it says what he said, and it can be said
         // again with one press.
         //
@@ -787,7 +790,6 @@ fun HomeTab(
         CommandPill(onCommand)
         FrequentApps(frequentApps) { onCommand("افتح " + it) }
         ChipRow(onCommand)
-        KpiRow(store)
         PrivacyCard { showPrivacy = true }
         Spacer(Modifier.height(DOCK_CLEARANCE))
     }
