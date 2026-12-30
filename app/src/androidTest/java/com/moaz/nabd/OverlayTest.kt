@@ -64,7 +64,7 @@ class OverlayTest {
         )
 
         // «يا نبض» arrives: it opens.
-        dev.executeShellCommand("am broadcast -p com.moaz.nabd -a com.moaz.nabd.DEBUG_HEARD --es text 'يا نبض'")
+        dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_HEARD --es text 'يا نبض'")
         assertNotNull(
             "the wake word did not open the orb",
             dev.wait(Until.findObject(By.desc("overlay-orb:LISTENING")), 8000)
@@ -73,7 +73,7 @@ class OverlayTest {
         shot("overlay_listening.png")
 
         // The command that follows, over the other app.
-        dev.executeShellCommand("am broadcast -p com.moaz.nabd -a com.moaz.nabd.DEBUG_HEARD --es text 'دفعت 40 جنيه مياه'")
+        dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_HEARD --es text 'دفعت 40 جنيه مياه'")
         Thread.sleep(5000)
         shot("overlay_command_done.png")
 
