@@ -503,6 +503,13 @@ class NabdAccessibility : AccessibilityService() {
         }
     }
 
+    /** The field the keyboard is already in, if there is one. */
+    private fun focusedEditable(): AccessibilityNodeInfo? = runCatching {
+        val root = rootInActiveWindow ?: return null
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && (focused.isEditable || focused.isFocused)) focused else null
+    }.getOrNull()
+
     private fun firstEditable(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
         val n = node ?: runCatching { rootInActiveWindow }.getOrNull() ?: return null
         if (depth > 24) return null
@@ -704,6 +711,34 @@ class NabdAccessibility : AccessibilityService() {
             }
             runCatching { latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
             return out
+        }
+
+        /** Paste into the field that is focused, or the first one that takes writing. */
+        fun pasteBlocking(): Pair<Boolean, String> {
+            val s = live ?: return false to "التحكم في الفون مش متشغّل"
+            val node = s.focusedEditable() ?: s.firstEditable(null, 0)
+                ?: return false to "مفيش خانة ألصق فيها"
+            val ok = runCatching {
+                node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }.getOrDefault(false)
+            NabdLog.record(s, "لصق", if (ok) "تم" else "فشل")
+            return ok to (if (ok) "لصقت في الخانة" else "مقدرتش ألصق هنا")
+        }
+
+        /** Home, recents, the notification shade: the system's own global actions. */
+        fun homeBlocking(): Pair<Boolean, String> = global(GLOBAL_ACTION_HOME, "رجعت للرئيسية")
+
+        fun recentsBlocking(): Pair<Boolean, String> =
+            global(GLOBAL_ACTION_RECENTS, "فتحت التطبيقات الأخيرة")
+
+        fun shadeBlocking(): Pair<Boolean, String> =
+            global(GLOBAL_ACTION_NOTIFICATIONS, "نزلت لوحة الإشعارات")
+
+        private fun global(action: Int, said: String): Pair<Boolean, String> {
+            val s = live ?: return false to "التحكم في الفون مش متشغّل"
+            val ok = runCatching { s.performGlobalAction(action) }.getOrDefault(false)
+            NabdLog.record(s, "مفتاح", said + " → " + (if (ok) "تم" else "فشل"))
+            return ok to (if (ok) said else "مقدرتش أعملها")
         }
 
         /** Which app is in front, read off the screen itself. */

@@ -844,6 +844,11 @@ class NabdBrain(
         Egyptian.Kind.VOLUME_DOWN -> CommandResult(true, "تم التنفيذ • الصوت", Device.softer(ctx), Gold)
         Egyptian.Kind.MUTE -> CommandResult(true, "تم التنفيذ • الصوت", Device.mute(ctx), Gold)
         Egyptian.Kind.MUSIC -> CommandResult(true, "تم التنفيذ • الموسيقى", Device.media(ctx, step.target), Gold)
+        Egyptian.Kind.COPY -> copyToClipboard(step.original)
+        Egyptian.Kind.PASTE -> pasteFromClipboard()
+        Egyptian.Kind.HOME -> onScreen("الرئيسية") { NabdAccessibility.homeBlocking() }
+        Egyptian.Kind.RECENTS -> onScreen("التطبيقات الأخيرة") { NabdAccessibility.recentsBlocking() }
+        Egyptian.Kind.SHADE -> onScreen("لوحة الإشعارات") { NabdAccessibility.shadeBlocking() }
         Egyptian.Kind.FLASHLIGHT ->
             CommandResult(true, "تم التنفيذ • الكشاف", Device.torch(ctx, step.target == "on"), Gold)
         Egyptian.Kind.TASK -> addTaskNow(step.original)
@@ -1038,11 +1043,39 @@ class NabdBrain(
 
     private fun placeCall(text: String): CommandResult {
         val phone = Regex("(\\+?\\d[\\d ]{6,})").find(text)?.groupValues?.get(1)?.replace(" ", "")
-        if (phone == null) {
-            return CommandResult(true, "محتاج أعرف", "أكلّم أنهي رقم؟ قول «اتصل بـ 01…».", Amber)
+        if (phone != null) {
+            val (ok, said) = Device.callNow(ctx, phone)
+            return CommandResult(ok, if (ok) "تم التنفيذ • اتصال" else "مقدرتش أتصل", said, if (ok) Success else Danger)
         }
-        call(phone)
-        return CommandResult(true, "تم التنفيذ • اتصال", "فاتح الاتصال بـ $phone", Success)
+        // A name, not a number: it is looked up, and if there is any doubt it asks rather than
+        // ringing the first person whose name happens to contain what he said.
+        val name = text.replace(Regex("اتصل|اتصلي|كلم|كلمي|رن|اتصال|اكلم|بـ|على|علي|ب"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        if (name.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أكلّم مين؟ قول «اتصل بـ ماما» أو الرقم.", Amber)
+        }
+        val number = runCatching { Device.numberFor(ctx, name) }.getOrNull()
+        if (number == null) {
+            return CommandResult(
+                true, "محتاج أعرف",
+                "مش عارف رقم «$name». قول الرقم نفسه وأنا أتصل، أو خلي التطبيق يقرا جهات الاتصال.",
+                Amber
+            )
+        }
+        val (ok, said) = Device.callNow(ctx, number)
+        return CommandResult(ok, if (ok) "تم التنفيذ • اتصال" else "مقدرتش أتصل", said, if (ok) Success else Danger)
+    }
+
+    private fun copyToClipboard(text: String): CommandResult {
+        val body = text.replace(Regex("انسخ|كوبي|copy"), " ").replace(Regex("\\s+"), " ").trim()
+        if (body.isBlank()) return CommandResult(true, "محتاج أعرف", "أنسخ إيه؟", Amber)
+        return CommandResult(true, "تم التنفيذ • نسخ", Device.copy(ctx, body), Success)
+    }
+
+    private fun pasteFromClipboard(): CommandResult {
+        if (!NabdAccessibility.connected()) return controlOff()
+        val (ok, msg) = NabdAccessibility.pasteBlocking()
+        return CommandResult(ok, if (ok) "تم التنفيذ • لصق" else "مقدرتش ألصق", msg, if (ok) Success else Danger)
     }
 
     private fun openWhatsAppNow(text: String): CommandResult {

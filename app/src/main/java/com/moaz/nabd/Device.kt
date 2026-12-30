@@ -66,6 +66,70 @@ object Device {
     /** Everything at once, for «إيه حالة الفون». */
     fun state(ctx: Context): String = battery(ctx) + "، " + net(ctx) + "، " + volume(ctx)
 
+    // ---- calling, and the clipboard ----
+
+    /**
+     * The number of the person he named, when the app is allowed to read contacts. Null when it
+     * is not allowed, or when nothing matches: the caller asks «مين؟» instead of dialling the
+     * first thing that looks close.
+     */
+    fun numberFor(ctx: Context, name: String): String? {
+        val want = Apps.norm(name)
+        if (want.isBlank()) return null
+        return runCatching {
+            val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val cols = arrayOf(
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            ctx.contentResolver.query(uri, cols, null, null, null)?.use { cur ->
+                var best: String? = null
+                var bestScore = 0
+                while (cur.moveToNext()) {
+                    val n = Apps.norm(cur.getString(0).orEmpty())
+                    if (n.isBlank()) continue
+                    val score = when {
+                        n == want -> 100
+                        n.startsWith(want) -> 70
+                        n.contains(want) -> 50
+                        else -> 0
+                    }
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = cur.getString(1)
+                    }
+                }
+                best
+            }
+        }.getOrNull()
+    }
+
+    /** Dials straight away when the phone lets it, and says so plainly when it does not. */
+    fun callNow(ctx: Context, number: String): Pair<Boolean, String> {
+        val clean = number.replace(" ", "")
+        val direct = Intent(Intent.ACTION_CALL, android.net.Uri.parse("tel:" + clean))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { ctx.startActivity(direct) }.isSuccess) {
+            return true to "بتصل بـ " + clean
+        }
+        val dial = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + clean))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return if (runCatching { ctx.startActivity(dial) }.isSuccess) {
+            true to "فتحت الاتصال بـ " + clean + " — محتاج إذن الاتصال عشان أتصل لوحدي"
+        } else {
+            false to "مش قادر أفتح الاتصال"
+        }
+    }
+
+    fun copy(ctx: Context, text: String): String {
+        val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            ?: return "مفيش حافظة على الجهاز"
+        return runCatching {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("نبض", text))
+            "نسخت «" + text + "»"
+        }.getOrElse { "مقدرتش أنسخ" }
+    }
+
     // ---- the switches he asks for by voice ----
 
     private fun music(ctx: Context): AudioManager? = ctx.getSystemService(AudioManager::class.java)

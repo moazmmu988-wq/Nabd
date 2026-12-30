@@ -19,6 +19,7 @@ object Egyptian {
         DEVICE, APPS, SCREENS,
         SPEND, MY_TASKS, DONE_TASK, REPEAT, CORRECTION, TIME_NOW,
         VOLUME_UP, VOLUME_DOWN, MUTE, MUSIC, FLASHLIGHT,
+        HOME, RECENTS, SHADE, COPY, PASTE,
         HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
         UNKNOWN
     }
@@ -141,6 +142,9 @@ object Egyptian {
     private val SILENT = setOf("اكتم", "اسكت", "صامت", "mute")
     private val MUSIC_WORDS = setOf("موسيقي", "اغاني", "اغنيه", "اغنية", "الاغاني", "الموسيقي")
     private val LIGHT_WORDS = setOf("كشاف", "الكشاف", "فلاش", "النور", "التورش")
+    private val HOME_WORDS = setOf("الرئيسيه", "هوم", "الرئيسية", "البدايه")
+    private val RECENTS_WORDS = setOf("الاخيره", "الاخيرة", "ريكيتس", "recent", "recents")
+    private val SHADE_WORDS = setOf("لوحه", "لوحة", "الشيد", "shade")
     private val WHATSAPP_WORDS = setOf("واتساب", "واتس", "whatsapp", "وتساب")
     private val SEND_WORDS = setOf("ابعت", "ابعتها", "رساله", "شات", "كلم", "اتصل")
     private val DEVICE_WORDS = setOf(
@@ -273,6 +277,21 @@ object Egyptian {
             return Step(Kind.CAPABILITY, original = clause)
         }
         if (c.n == 1 && c.f[0] in BYE) return Step(Kind.GOODBYE, original = clause)
+
+        // ---- the three keys he presses himself ----
+        if (c.hasPhrase("لوحه الاشعارات", "لوحة الإشعارات", "لوحه اشعارات", "نزل الاشعارات", "شريط الاشعارات") ||
+            (c.has(*SHADE_WORDS.toTypedArray()) && c.has("اشعارات"))
+        ) {
+            return Step(Kind.SHADE, original = clause)
+        }
+        if (c.has(*RECENTS_WORDS.toTypedArray()) && c.has("تطبيقات", "برامج", "شاشه", "المفتوحه")) {
+            return Step(Kind.RECENTS, original = clause)
+        }
+        if (c.has(*HOME_WORDS.toTypedArray()) &&
+            !c.has(*OPEN_VERBS.toTypedArray()) && !c.has(*WHATSAPP_WORDS.toTypedArray())
+        ) {
+            return Step(Kind.HOME, original = clause)
+        }
 
         // ---- his notifications ----
         if (c.has("اشعارات") || (c.has("جديد") && c.has("فيه", "في", "ايه"))) {
@@ -422,9 +441,13 @@ object Egyptian {
         ) {
             return Step(Kind.TASK, original = clause)
         }
-        if (c.has(*CALL_WORDS.toTypedArray()) && Regex("\\d{4,}").containsMatchIn(clause)) {
+        if (c.has(*CALL_WORDS.toTypedArray()) &&
+            (Regex("\\d{4,}").containsMatchIn(clause) || c.n >= 2)
+        ) {
             return Step(Kind.CALL, original = clause)
         }
+        if (c.startsWith("انسخ", "كوبي", "copy")) return Step(Kind.COPY, original = clause)
+        if (c.startsWith("الصق", "لصق", "بست", "paste")) return Step(Kind.PASTE, original = clause)
 
         // ---- opening something ----
         val openAt = c.f.indexOfFirst { it in OPEN_VERBS }
