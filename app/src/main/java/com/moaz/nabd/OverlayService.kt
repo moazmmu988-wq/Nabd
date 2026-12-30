@@ -1,5 +1,8 @@
 package com.moaz.nabd
 
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -157,7 +160,9 @@ class OverlayService : Service() {
             main.post { stopSelf() }
             return
         }
+        appInFront = appIsInFrontNow()
         showOrb()
+        runCatching { application.registerActivityLifecycleCallbacks(appLifecycle) }
         if (listenForWakeWord) main.post { listen() }
     }
 
@@ -178,6 +183,7 @@ class OverlayService : Service() {
         runCatching { rec?.destroy() }
         rec = null
         runCatching { speaker.shutdown() }
+        runCatching { application.unregisterActivityLifecycleCallbacks(appLifecycle) }
         runCatching { orb?.parent?.let { parent -> wm?.removeView(parent as View) } }
         orb = null
         dropCursor()
@@ -186,6 +192,48 @@ class OverlayService : Service() {
         scope.cancel()
         super.onDestroy()
     }
+
+    // ---- when our own screen is in front ------------------------------------
+
+    /**
+     * The app draws its own orb. While that screen is in front, the floating one is duplicate
+     * furniture sitting on top of the header and covering the buttons - so it goes away, and
+     * comes back the moment he leaves the app. The cursor is a separate window and is not
+     * affected: pressing things inside نَبْض still works.
+     */
+    private var appInFront = false
+
+    private val appLifecycle = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(activity: Activity) {
+            if (activity.packageName == packageName) setAppInFront(true)
+        }
+        override fun onActivityPaused(activity: Activity) {
+            if (activity.packageName == packageName) setAppInFront(false)
+        }
+        override fun onActivityCreated(activity: Activity, saved: android.os.Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, out: android.os.Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+    }
+
+    private fun setAppInFront(on: Boolean) {
+        if (on == appInFront) return
+        appInFront = on
+        main.post { applyOrbVisibility() }
+    }
+
+    private fun applyOrbVisibility() {
+        val row = orb?.parent as? View ?: return
+        row.visibility = if (appInFront) View.GONE else View.VISIBLE
+    }
+
+    /** The activity may already be in front before this service registers, so ask once. */
+    private fun appIsInFrontNow(): Boolean = runCatching {
+        val am = getSystemService(ActivityManager::class.java) ?: return@runCatching false
+        am.runningAppProcesses?.firstOrNull { it.processName == packageName }?.importance ==
+            ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }.getOrDefault(false)
 
     // ---- the cursor, in this window -----------------------------------------
 
@@ -319,6 +367,7 @@ class OverlayService : Service() {
         orb = view
         say = bubble
         runCatching { manager.addView(row, lp) }
+        applyOrbVisibility()
         // Where the orb is, so the cursor can come back inside it.
         publishOrb()
     }
