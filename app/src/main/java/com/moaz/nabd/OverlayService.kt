@@ -214,6 +214,10 @@ class OverlayService : Service() {
                 PixelFormat.TRANSLUCENT
             )
             lp.gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
             val added = runCatching { manager.addView(v, lp) }
             if (added.isFailure) {
                 NabdLog.record(this, "مؤشر", "نافذة الدايرة رفضت المؤشر: " + (added.exceptionOrNull()?.message ?: "?"))

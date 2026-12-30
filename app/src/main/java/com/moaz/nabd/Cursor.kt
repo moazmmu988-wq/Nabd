@@ -60,6 +60,11 @@ class CursorView(ctx: Context) : View(ctx) {
     private val ink = Color.parseColor("#0D0F14")
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    /** The soft light around the cursor, so it is never lost against a busy screen. */
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        maskFilter = android.graphics.BlurMaskFilter(dp(5f), android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
@@ -303,7 +308,7 @@ class CursorView(ctx: Context) : View(ctx) {
 
         val color = colorOf()
         val missing = kind == Kind.MISS
-        val ringR = dp(11f) * scale * ringScale
+        val ringR = dp(15f) * scale * ringScale
         val shown = color
         val a = alpha
 
@@ -335,17 +340,27 @@ class CursorView(ctx: Context) : View(ctx) {
             }
         }
 
-        // The ring: a hollow 1.4px stroke so the text underneath stays readable.
-        stroke.strokeWidth = dp(1.4f)
-        stroke.alpha = ((if (missing) 0.5f else 0.92f) * a * 255).toInt().coerceIn(0, 255)
+        // The glow first, then a dark edge for contrast, then the bright ring itself.
+        glow.color = shown
+        glow.strokeWidth = dp(5f)
+        glow.alpha = (0.55f * a * 255).toInt().coerceIn(0, 255)
+        canvas.drawCircle(x, y, ringR, glow)
+
+        stroke.color = Color.BLACK
+        stroke.strokeWidth = dp(3.6f)
+        stroke.alpha = (0.32f * a * 255).toInt().coerceIn(0, 255)
+        canvas.drawCircle(x, y, ringR, stroke)
+
         stroke.color = shown
+        stroke.strokeWidth = dp(2.2f)
+        stroke.alpha = ((if (missing) 0.6f else 1f) * a * 255).toInt().coerceIn(0, 255)
         canvas.drawCircle(x, y, ringR, stroke)
 
         // The spinning arc inside it
         if (!missing) {
             val spin = (lt / 1000f) * spinSpeed
-            stroke.strokeWidth = dp(1.4f)
-            stroke.alpha = (0.9f * a * 255).toInt().coerceIn(0, 255)
+            stroke.strokeWidth = dp(2.2f)
+            stroke.alpha = (0.95f * a * 255).toInt().coerceIn(0, 255)
             stroke.color = champagneHi
             canvas.drawArc(x - ringR, y - ringR, x + ringR, y + ringR, spin - 90f, 90f, false, stroke)
             stroke.color = Color.argb((0.28f * 255).toInt(), 255, 243, 214)
@@ -354,7 +369,7 @@ class CursorView(ctx: Context) : View(ctx) {
 
         // The pulse of the tap
         if (pulseOp > 0.01f) {
-            stroke.strokeWidth = dp(1.6f)
+            stroke.strokeWidth = dp(2.6f)
             stroke.color = shown
             stroke.alpha = (pulseOp * a * 255).toInt().coerceIn(0, 255)
             canvas.drawCircle(x, y, ringR * pulseScale, stroke)
@@ -363,7 +378,10 @@ class CursorView(ctx: Context) : View(ctx) {
         // The 3px dot in the middle
         fill.color = shown
         fill.alpha = (a * 255).toInt().coerceIn(0, 255)
-        canvas.drawCircle(x, y, dp(1.5f), fill)
+        canvas.drawCircle(x, y, dp(3.2f), fill)
+        fill.color = Color.WHITE
+        fill.alpha = (0.9f * a * 255).toInt().coerceIn(0, 255)
+        canvas.drawCircle(x, y, dp(1.4f), fill)
 
         // The step number, and the question mark when the target is not there
         if (missing) {
