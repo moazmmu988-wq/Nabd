@@ -253,6 +253,9 @@ class Speaker(private val ctx: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val busy = AtomicBoolean(false)
+
+    /** True while it is actually speaking: the mic ignores everything but the wake word then. */
+    fun busy(): Boolean = busy.get()
     @Volatile private var generation = 0
     @Volatile private var pendingDone: (() -> Unit)? = null
     @Volatile var lastSource = "none"
@@ -300,6 +303,27 @@ class Speaker(private val ctx: Context) {
             speakWithDevice(text, id, onDone)
             return
         }
+        // Sentence by sentence: the first words come out while the rest is still being made,
+        // instead of building the whole answer, converting it, and only then starting.
+        val chunks = Speech.sentences(text)
+        val queue = java.util.concurrent.LinkedBlockingQueue<GeminiTts.Audio?>(2)
+        val maker = Thread {
+            for (c in chunks) {
+                if (id != generation) break
+                val a = runCatching { GeminiTts.synth(app, key, c) }.getOrNull()
+                if (id != generation) break
+                if (a == null || a.pcm.isEmpty()) {
+                    queue.offer(null)
+                    return@Thread
+                }
+                queue.offer(a)
+            }
+            queue.offer(null)
+        }
+        maker.isDaemon = true
+        maker.name = "nabd-voice-maker"
+        maker.start()
+
         val worker = Thread {
             // Whatever happens in here, the caller's next step runs exactly once: a turn that
             // never comes back leaves نَبْض waiting for a voice that already stopped.
@@ -311,16 +335,26 @@ class Speaker(private val ctx: Context) {
                 if (id == generation) main.post { onDone?.invoke() }
             }
             try {
-                val audio = runCatching { GeminiTts.synth(app, key, text) }.getOrNull()
-                if (id != generation) return@Thread
-                if (audio != null && audio.pcm.isNotEmpty()) {
+                var playedAny = false
+                var missing = false
+                while (true) {
+                    val audio = queue.take() ?: break
+                    if (id != generation) return@Thread
                     lastSource = "gemini"
-                    runCatching { PcmPlayer.play(app, audio.pcm, audio.sampleRate) { id != generation } }
-                    hand()
+                    val frames = runCatching {
+                        PcmPlayer.play(app, audio.pcm, audio.sampleRate) { id != generation }
+                    }.getOrDefault(0)
+                    if (frames < 0) { missing = true; break }
+                    playedAny = true
+                }
+                if (id != generation) return@Thread
+                if (!playedAny || missing) {
+                    // No audio at all from the speech model: the device's own voice takes over.
+                    main.post { speakWithDevice(text, id, onDone) }
+                    handed = true
                     return@Thread
                 }
-                main.post { speakWithDevice(text, id, onDone) }
-                handed = true
+                hand()
             } catch (t: Throwable) {
                 NabdLog.record(app, "صوت", "الصوت وقع: " + (t.message ?: t.javaClass.simpleName))
                 hand()
@@ -339,8 +373,9 @@ class Speaker(private val ctx: Context) {
             return
         }
         lastSource = "device"
-        t.setPitch(DEEP_PITCH)
-        t.setSpeechRate(0.90f)
+        val voice = VoiceSettings(app)
+        t.setPitch(voice.pitch)
+        t.setSpeechRate(voice.rate)
         pendingDone = onDone
         val ok = runCatching {
             t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nabd-$id")
