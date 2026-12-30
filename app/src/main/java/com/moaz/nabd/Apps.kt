@@ -18,6 +18,7 @@ object Apps {
 
     @Volatile private var cached: List<App>? = null
 
+
     /** What the phone will actually launch: the launcher's own list, not a guess. */
     fun all(ctx: Context): List<App> {
         cached?.let { return it }
@@ -99,8 +100,20 @@ object Apps {
     fun find(ctx: Context, spoken: String): App? {
         val want = squash(spoken)
         if (want.isEmpty()) return null
-        val list = all(ctx)
 
+        // First the packages the aliases name, checked directly: this works even when the system
+        // hides the app list from us, which is what "opens nothing" looked like on his phone.
+        fun direct(pkg: String): App? {
+            ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return null
+            val label = runCatching {
+                ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault(pkg)
+            return App(label, pkg)
+        }
+        ALIASES[want]?.let { direct(it) }?.let { return it }
+        ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e -> direct(e.value)?.let { return it } }
+
+        val list = all(ctx)
         ALIASES[want]?.let { pkg -> list.firstOrNull { it.pkg == pkg }?.let { return it } }
         ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e ->
             list.firstOrNull { it.pkg == e.value }?.let { return it }
