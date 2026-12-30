@@ -110,7 +110,7 @@ files:
   tools/tree.py: "Reads the working tree and docs/owners.yml and writes TREE.md. Standard library only, no build dependency, so it can never block the APK."
   README.md: "What نَبْض is, the APK link, the motion spec, the voice flow and the tests."
   .gitignore: "Build output, caches and local junk that must never be committed."
-  .github/workflows/build.yml: "The app build: one Gradle run for tests and all three APKs, publish to the latest release with the tag moved to this commit, then the emulator suite on API 33. Docs and map pushes are excluded so they never start or cancel a build."
+  .github/workflows/build.yml: "The app build: one Gradle run for tests and all three APKs, publish to the latest release with the tag moved to this commit, then the emulator suite on API 33. Docs and map pushes are excluded so they never start or cancel a build, and only a build of main may publish, so a branch build can never replace the APK."
   .github/workflows/tree.yml: "Regenerates TREE.md on every push and commits it back. Separate from the app build and allowed to fail, so it can never block a release."
   build.gradle.kts: "Root Gradle file: the Android and Kotlin plugins, applied by the app module."
   settings.gradle.kts: "Gradle settings: repositories and the single app module."
