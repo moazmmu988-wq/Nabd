@@ -63,6 +63,9 @@ class OverlayService : Service() {
         /** Debug builds only: the emulator has no microphone, so the window can be proven without it. */
         @Volatile var listenForWakeWord = true
 
+        /** The microphone's gate, shared by every instance this process ever creates. */
+        private val mic = MicGate()
+
         /** Only so the debug bridge can write a log line when no service is running. */
         @Volatile private var lastCtx: android.content.Context? = null
 
@@ -143,7 +146,10 @@ class OverlayService : Service() {
     private var phase = Phase.WAKE
 
     // ---- the microphone opens through one gate ------------------------------------------
-    private val mic = MicGate()
+    // It lives in the companion, not on the instance: a service that is being recreated in a
+    // loop started every new instance with a fresh gate, no memory of the failures before it,
+    // and opened the microphone again - twenty restarts is twenty opens in an instant, with the
+    // gate working perfectly the whole time.
     private var armSeq = 0
     private var workToken = 0
     private var watchdog: Runnable? = null
@@ -181,7 +187,9 @@ class OverlayService : Service() {
         resumed = if (appInFront) 1 else 0
         showOrb()
         runCatching { application.registerActivityLifecycleCallbacks(appLifecycle) }
-        if (listenForWakeWord) main.post { listen() }
+        // Through the gate like every other path: a restart must not start the recogniser
+        // without waiting out the floor the previous instance left behind.
+        if (listenForWakeWord) scheduleListen(0L)
     }
 
     /**
