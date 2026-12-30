@@ -190,7 +190,7 @@ class OverlayService : Service() {
             return
         }
         appInFront = appIsInFrontNow()
-        resumed = if (appInFront) 1 else 0
+        startedInFront = appInFront
         showOrb()
         runCatching { application.registerActivityLifecycleCallbacks(appLifecycle) }
         // A new service is a deliberate start: whatever the gate decided in a previous life, it
@@ -246,31 +246,53 @@ class OverlayService : Service() {
     private var appInFront = false
 
     /**
-     * How many of our own activities are resumed. A counter, not a flag: a pause that arrives
-     * without its resume (or the other way round) can only make it drift by one, never leave it
-     * stuck in "in front" while another app is on the screen - which is the failure that would
-     * hide the orb over someone else's window.
+     * Our own activities that are resumed right now, as a set rather than a count.
+     *
+     * A count drifts: an activity that is destroyed without a pause (the splash, which finishes
+     * itself) leaves the count one too high for ever, and the orb then stays hidden while another
+     * app is on the screen - which is exactly the "the floating orb is not drawn over the
+     * launcher" failure. A set cannot drift: each activity is in it or it is not, and being
+     * destroyed takes it out.
      */
-    private var resumed = 0
+    private val resumed = java.util.Collections.newSetFromMap(
+        java.util.WeakHashMap<Activity, Boolean>()
+    )
+
+    /**
+     * True until a real lifecycle callback arrives. The service is usually started from inside
+     * the app, so its activity is already resumed and never sends a "resumed" we can see; this
+     * covers that first moment so the orb does not sit on the header, and it is cleared by the
+     * first callback so it can never outlive it.
+     */
+    private var startedInFront = false
 
     private val appLifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
+            startedInFront = false
             if (activity.packageName == packageName) {
-                resumed++
+                resumed.add(activity)
                 setAppInFront(true)
             }
         }
         override fun onActivityPaused(activity: Activity) {
+            startedInFront = false
             if (activity.packageName == packageName) {
-                resumed = (resumed - 1).coerceAtLeast(0)
-                setAppInFront(resumed > 0)
+                resumed.remove(activity)
+                setAppInFront(resumed.isNotEmpty())
             }
         }
         override fun onActivityCreated(activity: Activity, saved: android.os.Bundle?) {}
         override fun onActivityStarted(activity: Activity) {}
         override fun onActivityStopped(activity: Activity) {}
         override fun onActivitySaveInstanceState(activity: Activity, out: android.os.Bundle) {}
-        override fun onActivityDestroyed(activity: Activity) {}
+        override fun onActivityDestroyed(activity: Activity) {
+            startedInFront = false
+            // The splash finishes itself; if it never paused, a count would stay one too high and
+            // the orb would never come back.
+            if (activity.packageName == packageName && resumed.remove(activity)) {
+                setAppInFront(resumed.isNotEmpty())
+            }
+        }
     }
 
     private fun setAppInFront(on: Boolean) {
@@ -281,14 +303,14 @@ class OverlayService : Service() {
 
     private fun applyOrbVisibility() {
         val row = orb?.parent as? View ?: return
-        val hide = appInFront && resumed > 0
+        val hide = appInFront && (resumed.isNotEmpty() || startedInFront)
         if (hide != (row.visibility == View.GONE)) {
             // Written down every time it changes: if the orb ever vanishes over another app, the
             // log says which decision hid it and on what count.
             NabdLog.record(
                 this, "دايرة",
-                if (hide) "الدوارة اتخفت: تطبيقنا في المقدمة (resumed=$resumed)"
-                else "الدوارة ظاهرة (resumed=$resumed)"
+                if (hide) "الدوارة اتخفت: تطبيقنا في المقدمة (resumed=${resumed.size})"
+                else "الدوارة ظاهرة (resumed=${resumed.size})"
             )
         }
         row.visibility = if (hide) View.GONE else View.VISIBLE
