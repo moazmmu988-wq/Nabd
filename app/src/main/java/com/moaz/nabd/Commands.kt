@@ -830,6 +830,9 @@ class NabdBrain(
         Egyptian.Kind.READ_SCREEN -> readScreenNow()
         Egyptian.Kind.WAIT_FOR -> waitForWords(step.target)
         Egyptian.Kind.TIMER -> startTimer(step.original)
+        Egyptian.Kind.TIMER_CANCEL -> stopTimers()
+        Egyptian.Kind.LOG_LAST -> lastActions()
+        Egyptian.Kind.TIMER_LEFT -> timeLeft()
         Egyptian.Kind.REMIND -> addReminder(step.original)
         Egyptian.Kind.EXPENSE -> addExpense(step.original)
         Egyptian.Kind.INCOME -> addIncomeNow(step.original)
@@ -847,6 +850,8 @@ class NabdBrain(
         Egyptian.Kind.PREFERENCE -> rememberPreference(step.target.ifBlank { step.original })
         Egyptian.Kind.SEND -> prepareMessage(step.target, step.extra)
         Egyptian.Kind.CONFIRM -> sendPending()
+        Egyptian.Kind.NOTIFY_ALOUD_ON -> notifyAloud(true)
+        Egyptian.Kind.NOTIFY_ALOUD_OFF -> notifyAloud(false)
         Egyptian.Kind.COPY -> copyToClipboard(step.original)
         Egyptian.Kind.PASTE -> pasteFromClipboard()
         Egyptian.Kind.HOME -> onScreen("الرئيسية") { NabdAccessibility.homeBlocking() }
@@ -925,6 +930,11 @@ class NabdBrain(
             runCatching { NabdAccessibility.waitForPackage(app.pkg, 2_500) }
             val (tok, msg) = NabdAccessibility.tapBlocking(wanted)
             if (tok) return CommandResult(true, "تم التنفيذ • شاشة", "فتحت ${app.label} ودوست على «$wanted»", Success)
+            // The app does not publish a screen by that name: look for it the way he would,
+            // with the magnifier and the words, and only then say it is not there.
+            val (found, how) = runCatching { NabdAccessibility.searchBlocking(wanted, 7_000) }
+                .getOrDefault(false to msg)
+            if (found) return CommandResult(true, "تم التنفيذ • بحث", how, Success)
             return CommandResult(
                 false, "محتاج خطوة زيادة",
                 "فتحت ${app.label} بس مش لاقي «$wanted» جواه. $msg", Amber
@@ -999,6 +1009,37 @@ class NabdBrain(
         timer.start(secs, name)
         val mins = if (secs % 60 == 0) "${secs / 60} دقائق" else "$secs ثانية"
         return CommandResult(true, "تم التنفيذ • تايمر", "تم تشغيل مؤقت لمدة $mins", GoldLight)
+    }
+
+    /**
+     * «ايه اللي حصل؟»: the last few things it did, from the log it keeps on the phone. When
+     * something goes wrong he can hear it instead of opening developer options.
+     */
+    private fun lastActions(): CommandResult {
+        val lines = NabdLog.recent(ctx).take(3)
+        if (lines.isEmpty()) return CommandResult(true, "تم التنفيذ • السجل", "مفيش حاجة مسجلة لسه", Amber)
+        return CommandResult(true, "تم التنفيذ • السجل", lines.joinToString("\n"), Gold)
+    }
+
+    /** «وقف المؤقت»: the one on show goes; the others keep running. */
+    private fun stopTimers(): CommandResult {
+        val shown = timer.timers.firstOrNull { it.running } ?: timer.timers.firstOrNull()
+            ?: return CommandResult(true, "تم التنفيذ • مؤقت", "مفيش مؤقت شغال", Amber)
+        timer.cancel(shown.id)
+        return CommandResult(true, "تم التنفيذ • مؤقت", "وقفت ${shown.label}", Success)
+    }
+
+    /** «فاضل كام على المؤقت»: the countdown itself, named, for every timer running. */
+    private fun timeLeft(): CommandResult {
+        val all = timer.timers
+        if (all.isEmpty()) return CommandResult(true, "تم التنفيذ • مؤقت", "مفيش مؤقت شغال", Amber)
+        val said = all.joinToString("، ") { t ->
+            val m = t.remaining / 60
+            val sec = t.remaining % 60
+            val rest = if (m > 0) "$m دقيقة" + (if (sec > 0) " و$sec ثانية" else "") else "$sec ثانية"
+            "${t.label}: فاضل $rest" + (if (t.paused) " (واقف)" else "")
+        }
+        return CommandResult(true, "تم التنفيذ • مؤقت", said, Gold)
     }
 
     private fun addReminder(text: String): CommandResult {
@@ -1227,6 +1268,29 @@ class NabdBrain(
     }
 
     // ---- the phone's own state -------------------------------------------
+
+    /**
+     * The switch for reading notifications out loud. On: the orb says the new ones while it is
+     * running. Off, which is the default and what it starts as: nothing is read at all.
+     */
+    private fun notifyAloud(on: Boolean): CommandResult {
+        if (on && !NabdNotifications.enabled(ctx)) {
+            return CommandResult(
+                false, "محتاج إذن الإشعارات",
+                "دوس على «إشعارات الفون» في الرئيسية وشغّله مرة واحدة، وبعدها أقدر أقرا الجديد بصوت.",
+                Danger
+            )
+        }
+        NabdNotifications.setAloud(ctx, on)
+        return if (on) {
+            CommandResult(
+                true, "تم التنفيذ • إشعارات",
+                "تمام. هقرا الإشعارات الجديدة بصوت وأنا شغال بس — مش والتطبيق مقفول.", Success
+            )
+        } else {
+            CommandResult(true, "تم التنفيذ • إشعارات", "تمام، مش هقراها لوحدي تاني.", Success)
+        }
+    }
 
     private fun readNotifications(): CommandResult {
         if (!NabdNotifications.enabled(ctx)) {

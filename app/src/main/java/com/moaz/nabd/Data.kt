@@ -273,6 +273,15 @@ object Tone {
 
     fun get(ctx: Context, key: String): String? = read(ctx).optString(key).ifBlank { null }
 
+    fun forget(ctx: Context, key: String) {
+        runCatching {
+            val o = read(ctx)
+            if (!o.has(key)) return
+            o.remove(key)
+            write(ctx, o)
+        }
+    }
+
     /** What the model is told about him, in one line. */
     fun describe(ctx: Context): String {
         val o = read(ctx)
