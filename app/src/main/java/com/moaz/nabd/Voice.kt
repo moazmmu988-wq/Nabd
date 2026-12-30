@@ -295,8 +295,12 @@ class Speaker(private val ctx: Context) {
         // Switched off means silent, and the caller's next step still runs immediately.
         if (rawText.isBlank() || !VoicePrefs.enabled(app)) { onDone?.invoke(); return }
         val text = Speech.spoken(rawText)
-        val id = ++generation
+        // Order matters: stopPlayback bumps the generation to cancel whatever was playing, so the
+        // new id has to be taken after it. Taking it first made every streamed reply look stale
+        // from the first line and fall back to the phone's own voice, which is the light voice
+        // he complained about.
         stopPlayback()
+        val id = ++generation
         busy.set(true)
         val key = BuildConfig.GEMINI_API_KEY
         if (key.isBlank()) {
