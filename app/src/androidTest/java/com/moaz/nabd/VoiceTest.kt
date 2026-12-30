@@ -27,16 +27,30 @@ class VoiceTest {
         val model = GeminiTts.chooseModel(models)
         File(ctx.filesDir, "voice_model.txt").writeText(model ?: "none")
 
-        val audio = GeminiTts.synth(ctx, key, text)
-        assertTrue("no audio came back", audio.pcm.size > 20_000)
-        File(ctx.filesDir, "voice_sample.wav").writeBytes(Wav.build(audio.pcm, audio.sampleRate))
+        var audio: GeminiTts.Audio? = null
+        var last: Exception? = null
+        for (attempt in 0 until 4) {
+            try {
+                audio = GeminiTts.synth(ctx, key, text)
+                break
+            } catch (e: Exception) {
+                last = e
+                val quota = e.message?.contains("429") == true
+                if (!quota && attempt > 0) break
+                Thread.sleep(if (quota) 25_000 else 3_000)
+            }
+        }
+        assertTrue("no audio came back: ${last?.message}", audio != null)
+        val clip = audio!!
+        assertTrue("no audio came back", clip.pcm.size > 20_000)
+        File(ctx.filesDir, "voice_sample.wav").writeBytes(Wav.build(clip.pcm, clip.sampleRate))
         File(ctx.filesDir, "voice_stats.txt").writeText(
-            "model=$model voice=Algenib rate=${audio.sampleRate} bytes=${audio.pcm.size} " +
-                "seconds=${audio.pcm.size / 2 / audio.sampleRate}"
+            "model=$model voice=Algenib rate=${clip.sampleRate} bytes=${clip.pcm.size} " +
+                "seconds=${clip.pcm.size / 2 / clip.sampleRate}"
         )
 
-        val frames = audio.pcm.size / 2
-        val played = PcmPlayer.play(ctx, audio.pcm, audio.sampleRate)
+        val frames = clip.pcm.size / 2
+        val played = PcmPlayer.play(ctx, clip.pcm, clip.sampleRate)
         File(ctx.filesDir, "voice_played.txt").writeText("played=$played of=$frames")
         assertTrue("the voice stopped early: $played of $frames frames", played >= frames - 480)
     }

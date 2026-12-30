@@ -69,10 +69,10 @@ class FlowTest {
         shot("app_expense_result.png")
         Thread.sleep(400)
         dev.findObject(By.desc("dock:المصاريف")).click()
-        Thread.sleep(700)
-        shot("app_expenses_after.png")
-        val total = dev.findObject(By.desc("exp-total"))
+        val total = dev.wait(Until.findObject(By.desc("exp-total")), 8000)
         assertNotNull("expenses screen did not open", total)
+        Thread.sleep(500)
+        shot("app_expenses_after.png")
         assertTrue("the expense did not reach the list", total.text.isNotEmpty())
     }
 
@@ -83,7 +83,7 @@ class FlowTest {
         assertNotNull("no result card", dev.wait(Until.findObject(By.descStartsWith("result:")), 10_000))
         Thread.sleep(400)
         dev.findObject(By.desc("dock:الأجندة")).click()
-        Thread.sleep(700)
+        Thread.sleep(900)
         shot("app_agenda_after.png")
         assertNotNull("the reminder is not in the agenda", dev.wait(Until.findObject(By.desc("rem:أجيب دوا")), 6000))
     }
