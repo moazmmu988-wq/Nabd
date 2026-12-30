@@ -198,6 +198,7 @@ files:
   app/src/test/java/com/moaz/nabd/MicGateTest.kt: "The gate by its numbers: the floor between opens, the refusals counted in a row, the stop after too many, and a fresh process starting from a clean count."
   app/src/test/java/com/moaz/nabd/CommandQueueTest.kt: "The queue by its numbers: the order he said them in, nothing dropped when three arrive at once, and the wait that runs a queued command anyway."
   app/src/test/java/com/moaz/nabd/HuntEightTest.kt: "The eight defects the 21:20 hunt found in the command layer, each one pinned by name so the fix cannot quietly come undone."
+  app/src/androidTest/README.md: "What the emulator taught us the hard way: the app re-enters the foreground after pressHome so the floating orb hides, never force-stop the package under test, the microphone switch goes after the app is up, a failing loop test writes no numbers unless it dumps its log, a screenshot waits for orb-drawn, Settings is not proof of an overlay, and where the numbers land in the artifact."
   app/src/androidTest/assets/voice_test.wav: "A short spoken sample the instrumented voice tests send to Gemini."
   app/src/androidTest/java/com/moaz/nabd/OrbTest.kt: "Photographs the orb at pinned instants and checks the motion against the spec."
   app/src/androidTest/java/com/moaz/nabd/SplashTest.kt: "Photographs the splash at pinned instants and checks the opening sequence."
