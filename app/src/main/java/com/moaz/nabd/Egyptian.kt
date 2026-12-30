@@ -19,7 +19,8 @@ object Egyptian {
         DEVICE, APPS, SCREENS,
         SPEND, MY_TASKS, DONE_TASK, REPEAT, CORRECTION, TIME_NOW,
         VOLUME_UP, VOLUME_DOWN, MUTE, MUSIC, FLASHLIGHT,
-        HOME, RECENTS, SHADE, COPY, PASTE, PREFERENCE, SEND, CONFIRM,
+        HOME, RECENTS, SHADE, COPY, PASTE, PREFERENCE, SEND, CONFIRM, NOTIFY_ALOUD_ON, NOTIFY_ALOUD_OFF,
+        TIMER_CANCEL, TIMER_LEFT,
         HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
         UNKNOWN
     }
@@ -313,6 +314,14 @@ object Egyptian {
             return Step(Kind.HOME, original = clause)
         }
 
+        // ---- reading them out loud, which he has to ask for ----
+        if (c.has("اشعارات") &&
+            c.has("اقرا", "اقرالي", "تقرا", "قرايه", "قراءة", "قولي", "بصوت", "لوحدك")
+        ) {
+            val off = c.has("بلاش", "وقف", "متبقاش", "قفل", "اقفل", "بطلي")
+            return Step(if (off) Kind.NOTIFY_ALOUD_OFF else Kind.NOTIFY_ALOUD_ON, original = clause)
+        }
+
         // ---- his notifications ----
         if (c.has("اشعارات") || (c.has("جديد") && c.has("فيه", "في", "ايه"))) {
             val clear = c.has("اقفل", "امسح", "شيل", "مسح", "قفل", "امسحي")
@@ -456,7 +465,14 @@ object Egyptian {
         }
 
         // ---- the things he adds up ----
-        if (c.has(*TIMER_WORDS.toTypedArray())) return Step(Kind.TIMER, original = clause)
+        if (c.has(*TIMER_WORDS.toTypedArray())) {
+            // «فاضل كام على المؤقت» is a question, «وقف المؤقت» is the off switch.
+            val left = c.has("فاضل", "باقي", "كام", "قد")
+            val stop = c.has("وقف", "الغي", "امسح", "اقفل", "شيل", "الغيه", "بطلي")
+            if (left) return Step(Kind.TIMER_LEFT, original = clause)
+            if (stop) return Step(Kind.TIMER_CANCEL, original = clause)
+            return Step(Kind.TIMER, original = clause)
+        }
         if (c.has(*REMIND_WORDS.toTypedArray())) {
             // «نبهني بعد 10 دقايق» is a countdown, not a clock time.
             val countdown = c.has("بعد") &&

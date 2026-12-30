@@ -503,6 +503,65 @@ class NabdAccessibility : AccessibilityService() {
         }
     }
 
+    /**
+     * The search flow, step by step, on the main thread with short waits between the steps:
+     * the magnifier, the box, the words, the key, the first result.
+     */
+    private fun searchNow(query: String, timeoutMs: Long): Pair<Boolean, String> {
+        if (query.isBlank()) return false to "أدوّر على إيه؟"
+        val until = System.currentTimeMillis() + timeoutMs
+
+        // 1. the magnifier, if the box is not already open
+        var field = firstEditable(null, 0)
+        if (field == null) {
+            val search = findSearchControl()
+            if (search != null) {
+                val clicked = runCatching {
+                    search.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }.getOrDefault(false)
+                NabdLog.record(this, "بحث", "زرار البحث → " + (if (clicked) "اتفتح" else "مفتحش"))
+                Thread.sleep(450)
+                field = firstEditable(null, 0)
+            }
+        }
+        if (field == null) return false to "مفيش خانة بحث في التطبيق ده"
+
+        // 2. the words
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
+        }
+        var typed = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+            .getOrDefault(false)
+        if (!typed) {
+            runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+            typed = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+                .getOrDefault(false)
+        }
+        if (!typed) return false to "لقيت خانة البحث بس مش قادر أكتب فيها"
+
+        // 3. the key, then a moment for the results to arrive
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
+        }
+        Thread.sleep(900)
+
+        // 4. the first result that carries the words he asked for
+        while (System.currentTimeMillis() < until) {
+            val hit = findNode(query)
+            if (hit != null && hit.isVisibleToUser) {
+                val pressed = runCatching {
+                    hit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }.getOrDefault(false)
+                if (pressed) {
+                    NabdLog.record(this, "بحث", "«$query» → أول نتيجة اتفتحت")
+                    return true to "بحثت عن «$query» وفتحت أول نتيجة"
+                }
+            }
+            Thread.sleep(250)
+        }
+        return true to "بحثت عن «$query» والنتايج على الشاشة"
+    }
+
     /** The field the keyboard is already in, if there is one. */
     private fun focusedEditable(): AccessibilityNodeInfo? = runCatching {
         val root = rootInActiveWindow ?: return null
@@ -711,6 +770,16 @@ class NabdAccessibility : AccessibilityService() {
             }
             runCatching { latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
             return out
+        }
+
+        /**
+         * «افتح يوتيوب على قهوة» in an app that never shows its screens: press the magnifier,
+         * type the words, send the key, then press the first result. Every press is the node's
+         * own action, never a guessed coordinate.
+         */
+        fun searchBlocking(query: String, timeoutMs: Long = 8_000): Pair<Boolean, String> {
+            val s = live ?: return false to "التحكم في الفون مش متشغّل"
+            return s.searchNow(query, timeoutMs)
         }
 
         /** Paste into the field that is focused, or the first one that takes writing. */
