@@ -151,6 +151,18 @@ def start_overlay():
             break
         time.sleep(1.0)
     if not pt:
+        # A permission dialog or a system sheet can sit in front of the home screen. Answer it and
+        # look again rather than ending the run silently.
+        for word in ("Allow", "السماح", "موافق", "OK", "While using the app"):
+            pt = centre(xml, word)
+            if pt:
+                tap(pt, "dismiss " + word)
+                time.sleep(1.5)
+                xml = dump("home-after-dialog")
+                pt = centre(xml, 'content-desc="overlay-toggle"')
+                if pt:
+                    break
+    if not pt:
         note("the overlay switch is not on the home screen - cannot start the orb")
         return False
     tap(pt, "overlay-toggle")
@@ -169,7 +181,9 @@ def ready():
     if not overlay_running():
         note("the orb is not running - starting it")
         return start_overlay()
-    if idle(5.0):
+    # Waiting is cheaper than restarting: a restart is what made the timer answers in pass 1
+    # untrustworthy, because the countdown died with the process.
+    if idle(25.0):
         return True
     note("the orb is not idle (%r) - restarting it" % notification_text())
     return start_overlay()
@@ -194,17 +208,26 @@ def ask(n, slug, sentence, wait=14.0, shot_delay=1.2):
         restarted = True
         note("could not get a listening orb for %r" % sentence)
     before = log_lines()
-    top_before = before[0] if before else ""
+    seen = set(before)
     t_sent = time.time()
     entry["broadcast"] = broadcast(sentence)
     line = None
     end = time.time() + wait
+    # The answer is written faster than the first poll, so this waits for the first new line that
+    # is not the orb's own «رجعت أسمع» - which is written straight after the answer and used to
+    # be the only thing this harness recorded.
     while time.time() < end:
-        lines = log_lines()
-        if lines and lines[0] != top_before:
-            line = lines[0]
+        for l in log_lines():
+            if l in seen:
+                continue
+            seen.add(l)
+            if "رجعت أسمع" in l:
+                continue
+            line = l
             break
-        time.sleep(0.35)
+        if line:
+            break
+        time.sleep(0.25)
     entry["seconds"] = round(time.time() - t_sent, 2)
     entry["answer"] = line or "(no log line: the command never reached the brain)"
     entry["restarted_before"] = restarted
@@ -245,7 +268,10 @@ def main():
     debug_apk = os.path.join(APK_DIR, "nabd-debug.apk")
     p = adb("install", "-r", debug_apk, timeout=300)
     note("install debug rc=%s %s" % (p.returncode, (p.stdout or p.stderr).strip().replace("\n", " ")[-200:]))
-    for perm in ("android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS"):
+    # Granted up front, so the app's own permission dialog never sits in front of the home screen
+    # and hides the orb switch from this harness (it did, and the rest of that run was silent).
+    for perm in ("android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS",
+                 "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE"):
         shell("pm", "grant", "com.moaz.nabd", perm)
     shell("appops", "set", "com.moaz.nabd", "SYSTEM_ALERT_WINDOW", "allow")
     # The screen control starts OFF, which is how the app is the first time he opens it.
@@ -340,7 +366,7 @@ def main():
     # ---- 9. calling and WhatsApp -----------------------------------------
     step("call-by-name", "اتصل بماما", wait=20)
     step("call-by-number", "كلم 01000000000", wait=20)
-    step("whatsapp-contact", "ابعت رسالة لسما على واتساب", wait=20)
+    step("whatsapp-contact", "ابعت رسالة لروري على واتساب", wait=20)
     step("whatsapp-open", "افتح واتساب", wait=20)
 
     # ---- 10. the half-words ---------------------------------------------
