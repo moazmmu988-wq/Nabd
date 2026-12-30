@@ -30,6 +30,17 @@ class UnitTest {
     }
 
     @Test
+    fun spokenNamesFoldToSomethingComparable() {
+        // The words he actually says, with the filler stripped and the letters folded.
+        assertEquals("واتساب", Apps.norm("افتح لي واتساب"))
+        assertEquals("الاعدادات", Apps.norm("الإعدادات"))
+        assertEquals("يوتيوب", Apps.norm("يوتيوب"))
+        assertEquals("", Apps.norm("افتح"))
+        // «ال» at the start is not a word to match on.
+        assertTrue(Apps.norm("الكاميرا").contains("كاميرا"))
+    }
+
+    @Test
     fun modelChoicePrefersFlashLite() {
         val models = listOf("gemini-pro-latest", "gemini-3.5-flash", "gemini-3.5-flash-lite")
         assertEquals("gemini-3.5-flash-lite", Gemini.chooseModel(models))

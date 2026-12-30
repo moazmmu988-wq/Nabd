@@ -243,11 +243,23 @@ class NabdBrain(
             }
         }
 
+        // Which apps are on the phone
+        if (Regex("كام تطبيق|التطبيقات اللي|قايمة التطبيقات|عندي كام تطبيق").containsMatchIn(text)) {
+            val names = Apps.names(ctx)
+            return CommandResult(true, "تم التنفيذ • التطبيقات", "عندك ${names.size} تطبيق: " + names.take(6).joinToString("، "), Gold)
+        }
+
         // Open an app
-        if (Regex("افتح|شغّل|شغل").containsMatchIn(text)) {
-            val app = text.replace(Regex("افتح|شغّل|شغل|تطبيق|برنامج"), " ").trim()
-            if (openApp(app)) return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت $app", Success)
-            return CommandResult(false, "لم أفهم الأمر بدقة", "مش لاقي تطبيق اسمه $app", Danger)
+        if (Regex("افتح|شغّل|شغل|ادخل|دخل").containsMatchIn(text)) {
+            val spoken = text
+                .replace(Regex("افتح|شغّل|شغل|ادخل|دخل|تطبيق|برنامج|لي|لى"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val app = Apps.find(ctx, spoken)
+            if (app != null && Apps.open(ctx, app)) {
+                return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت " + app.label, Success)
+            }
+            return CommandResult(false, "لم أفهم الأمر بدقة", "مش لاقي تطبيق اسمه $spoken", Danger)
         }
 
         // Call
@@ -352,37 +364,6 @@ class NabdBrain(
     }
 
     // ---- device actions --------------------------------------------------
-
-    private fun openApp(name: String): Boolean {
-        val n = name.trim()
-        if (n.isEmpty()) return false
-        val known = mapOf(
-            "واتساب" to "com.whatsapp", "يوتيوب" to "com.google.android.youtube",
-            "انستجرام" to "com.instagram.android", "فيسبوك" to "com.facebook.katana",
-            "تليجرام" to "org.telegram.messenger", "كروم" to "com.android.chrome",
-            "كاميرا" to "com.android.camera", "الاعدادات" to "com.android.settings",
-            "الإعدادات" to "com.android.settings", "الالة الحاسبة" to "com.android.calculator2"
-        )
-        known[n]?.let { pkg ->
-            val i = ctx.packageManager.getLaunchIntentForPackage(pkg)
-            if (i != null) {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { ctx.startActivity(i) }
-                return true
-            }
-        }
-        val pm = ctx.packageManager
-        val apps = pm.getInstalledApplications(0)
-        val hit = apps.firstOrNull { pm.getApplicationLabel(it).toString().contains(n) }
-        if (hit != null) {
-            pm.getLaunchIntentForPackage(hit.packageName)?.let {
-                it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { ctx.startActivity(it) }
-                return true
-            }
-        }
-        return false
-    }
 
     private fun call(number: String) {
         val i = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

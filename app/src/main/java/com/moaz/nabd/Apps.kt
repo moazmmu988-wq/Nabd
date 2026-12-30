@@ -1,0 +1,120 @@
+package com.moaz.nabd
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+
+/**
+ * Every app on the phone, and the name he says turned into the right one of them.
+ *
+ * The old code compared what he said with the app's own label, which is English on his phone
+ * («واتساب» never matches "WhatsApp"), and it only looked at packages the launcher exposes.
+ * Here the list is built once from the launcher's own query, and a spoken name is matched
+ * against the Arabic names he actually uses, the label, and the package name.
+ */
+object Apps {
+
+    data class App(val label: String, val pkg: String)
+
+    @Volatile private var cached: List<App>? = null
+
+    /** What the phone will actually launch: the launcher's own list, not a guess. */
+    fun all(ctx: Context): List<App> {
+        cached?.let { return it }
+        val pm = ctx.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = runCatching {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        }.getOrDefault(emptyList())
+        val out = LinkedHashMap<String, App>()
+        for (ri in resolved) {
+            val pkg = ri.activityInfo?.packageName ?: continue
+            val label = runCatching { ri.loadLabel(pm).toString() }.getOrDefault(pkg)
+            out.putIfAbsent(pkg, App(label, pkg))
+        }
+        // Anything with a launch intent that the query missed (some launchers hide entries).
+        for (ai in runCatching { pm.getInstalledApplications(PackageManager.GET_META_DATA) }.getOrDefault(emptyList())) {
+            if (out.containsKey(ai.packageName)) continue
+            if (pm.getLaunchIntentForPackage(ai.packageName) == null) continue
+            val label = runCatching { pm.getApplicationLabel(ai).toString() }.getOrDefault(ai.packageName)
+            out[ai.packageName] = App(label, ai.packageName)
+        }
+        val list = out.values.sortedBy { it.label.lowercase() }
+        cached = list
+        return list
+    }
+
+    fun forget() { cached = null }
+
+    /** The Arabic names he uses, mapped to packages. */
+    private val ALIASES = mapOf(
+        "واتساب" to "com.whatsapp", "واتس" to "com.whatsapp", "whatsapp" to "com.whatsapp",
+        "يوتيوب" to "com.google.android.youtube", "youtube" to "com.google.android.youtube",
+        "انستجرام" to "com.instagram.android", "انستا" to "com.instagram.android", "instagram" to "com.instagram.android",
+        "فيسبوك" to "com.facebook.katana", "فيس" to "com.facebook.katana", "facebook" to "com.facebook.katana",
+        "تليجرام" to "org.telegram.messenger", "تلجرام" to "org.telegram.messenger", "telegram" to "org.telegram.messenger",
+        "كروم" to "com.android.chrome", "المتصفح" to "com.android.chrome", "chrome" to "com.android.chrome",
+        "الاعدادات" to "com.android.settings", "اعدادات" to "com.android.settings", "settings" to "com.android.settings",
+        "الكاميرا" to "com.sec.android.app.camera", "كاميرا" to "com.sec.android.app.camera",
+        "الاله الحاسبه" to "com.sec.android.app.popupcalculator", "الحاسبه" to "com.sec.android.app.popupcalculator",
+        "المعرض" to "com.sec.android.gallery3d", "الصور" to "com.sec.android.gallery3d", "gallery" to "com.sec.android.gallery3d",
+        "الموسيقى" to "com.sec.android.app.music", "الاغاني" to "com.sec.android.app.music",
+        "الساعه" to "com.sec.android.app.clockpackage", "المنبه" to "com.sec.android.app.clockpackage",
+        "جوجل" to "com.google.android.googlequicksearchbox", "google" to "com.google.android.googlequicksearchbox",
+        "بلاي ستور" to "com.android.vending", "المتجر" to "com.android.vending", "play store" to "com.android.vending",
+        "جيميل" to "com.google.android.gm", "الايميل" to "com.google.android.gm", "gmail" to "com.google.android.gm",
+        "الخريطه" to "com.google.android.apps.maps", "الخرايط" to "com.google.android.apps.maps", "maps" to "com.google.android.apps.maps",
+        "تيك توك" to "com.zhiliaoapp.musically", "tiktok" to "com.zhiliaoapp.musically",
+        "تويتر" to "com.twitter.android", "x" to "com.twitter.android",
+        "تليفون" to "com.samsung.android.dialer", "الاتصالات" to "com.samsung.android.dialer",
+        "الرسايل" to "com.samsung.android.messaging", "الرسائل" to "com.samsung.android.messaging",
+        "الالعاب" to "com.sec.android.app.gamehub"
+    )
+
+    /** Egyptian speech, folded down to something comparable. */
+    fun norm(s: String): String = s
+        .replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
+        .replace(Regex("[إأآٱ]"), "ا")
+        .replace(Regex("ى"), "ي")
+        .replace(Regex("ة"), "ه")
+        .replace(Regex("^(يا\\s+)"), "")
+        .replace(Regex("\\b(لي|لى|ال|تطبيق|برنامج|ابل|app)\\b"), " ")
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+        .lowercase()
+
+    private fun squash(s: String) = norm(s).replace(" ", "")
+
+    /** The app he meant, or null. */
+    fun find(ctx: Context, spoken: String): App? {
+        val want = squash(spoken)
+        if (want.isEmpty()) return null
+        val list = all(ctx)
+
+        ALIASES[want]?.let { pkg -> list.firstOrNull { it.pkg == pkg }?.let { return it } }
+        ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e ->
+            list.firstOrNull { it.pkg == e.value }?.let { return it }
+        }
+        // The package name itself, which is how he says the English ones.
+        list.firstOrNull { it.pkg.equals(spoken.trim(), true) }?.let { return it }
+        // Exact label, then a label that starts with what he said, then one that contains it.
+        list.firstOrNull { squash(it.label) == want }?.let { return it }
+        list.firstOrNull { squash(it.label).startsWith(want) }?.let { return it }
+        list.firstOrNull { squash(it.label).contains(want) }?.let { return it }
+        list.firstOrNull { it.pkg.lowercase().contains(want) }?.let { return it }
+        // Last resort: the app's own name in Arabic, if the label is the English one.
+        ALIASES.entries.firstOrNull { want.contains(squash(it.key)) }?.let { e ->
+            list.firstOrNull { it.pkg == e.value }?.let { return it }
+        }
+        return null
+    }
+
+    fun open(ctx: Context, app: App): Boolean {
+        val i = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return false
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        return runCatching { ctx.startActivity(i) }.isSuccess
+    }
+
+    /** Only what he can launch, for the list he asked to see. */
+    fun names(ctx: Context): List<String> = all(ctx).map { it.label }
+}
