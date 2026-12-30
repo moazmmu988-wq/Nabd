@@ -85,7 +85,10 @@ data class AgentStatus(
     val phase: AgentPhase,
     val detail: String = "",
     val canStop: Boolean = true
-)
+) {
+    /** The one line the strip publishes: the step if there is one, otherwise the phase. */
+    fun step(): String = detail.ifBlank { phase.label }
+}
 
 /**
  * The strip that says what the agent is doing right now, and the one control that ends it.
@@ -115,7 +118,13 @@ fun AgentStatusStrip(
                 .semantics { contentDescription = "agent-phase:" + status.phase.name }
         )
         Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
+        Column(
+            Modifier.weight(1f)
+                // The acceptance test looks for one node whose description starts with `step:`
+                // for each step while it runs, so the step is the description and it changes
+                // exactly when the step changes.
+                .semantics { contentDescription = "step:" + status.step() }
+        ) {
             Text(
                 status.phase.label,
                 style = LabelStyle.copy(color = status.phase.tone, fontWeight = FontWeight.SemiBold),
@@ -144,13 +153,126 @@ fun AgentStatusStrip(
     }
 }
 
-// ---- 2. the cursor, and the ink it leaves --------------------------------------------------
+// ---- 2. the cursor: the handle the agent acts through, not a drawing beside it ------------
 
 /** A point on the screen the agent is working on, in that screen's own pixels. */
 data class InkPoint(val x: Float, val y: Float)
 
 /**
- * The pearl and its trail.
+ * What the pearl can report back.
+ *
+ * The overlay is the agent's hand, so it has to be able to say that the hand is not there. On a
+ * screen Android hides application overlays over — Settings, a banking app, anything with
+ * `SYSTEM_ALERT_WINDOW` filtered — there is no pearl to show and no ring to close. The caller must
+ * be told that before it taps, because a tap with nothing drawn is the invisible press this whole
+ * component exists to prevent.
+ */
+sealed interface InkOutcome {
+    /** The pearl is on the point and the ring has closed: the caller may dispatch the tap now. */
+    data object Arrived : InkOutcome
+
+    /** Nothing was drawn and nothing may be pressed. [reason] is for the caller to say out loud. */
+    data class CouldNotShow(val reason: String) : InkOutcome
+}
+
+/**
+ * Drives the pearl, and is the only thing allowed to say a press may happen.
+ *
+ * @param canShow asked before every trip: the caller passes whether the overlay can actually be
+ *        drawn on the screen in front right now. It is a lambda, not a value, because the answer
+ *        changes with the screen and the check has to be at the moment of the press.
+ */
+class InkPlayer(private val canShow: () -> Boolean = { true }) {
+
+    var head by mutableStateOf<InkPoint?>(null)
+        private set
+    var path by mutableStateOf<List<InkPoint>>(emptyList())
+        private set
+    var pressed by mutableStateOf(false)
+        private set
+
+    /** What it is about to press, in words, written beside the pearl. */
+    var label by mutableStateOf("")
+        private set
+
+    /** The point the ring is closing on; null when it is only travelling. */
+    var target by mutableStateOf<InkPoint?>(null)
+        private set
+
+    private val progress = Animatable(0f)
+
+    /**
+     * The contract, in one call: walk the pearl to [point], write [label] beside it, close the
+     * ring, hold it long enough to be seen, and only then return [InkOutcome.Arrived]. Nothing is
+     * pressed unless this returns Arrived.
+     */
+    suspend fun pressAt(
+        point: InkPoint,
+        label: String,
+        msPerLeg: Int = 220,
+        holdMs: Long = 200L
+    ): InkOutcome {
+        if (!canShow()) {
+            clear()
+            return InkOutcome.CouldNotShow("مش قادر أرسم المؤشر على الشاشة دي")
+        }
+        this.label = label
+        this.target = point
+        val route = routeTo(listOf(point))
+        walk(route, msPerLeg)
+        pressed = true
+        kotlinx.coroutines.delay(holdMs)
+        pressed = false
+        return InkOutcome.Arrived
+    }
+
+    /** Travel without pressing: for showing where it is going before it goes. */
+    suspend fun travelTo(points: List<InkPoint>, msPerLeg: Int = 220): InkOutcome {
+        if (!canShow()) {
+            clear()
+            return InkOutcome.CouldNotShow("مش قادر أرسم المؤشر على الشاشة دي")
+        }
+        target = points.lastOrNull()
+        walk(routeTo(points), msPerLeg)
+        return InkOutcome.Arrived
+    }
+
+    fun clear() {
+        head = null
+        path = emptyList()
+        pressed = false
+        target = null
+        label = ""
+    }
+
+    private fun routeTo(points: List<InkPoint>): List<InkPoint> {
+        if (points.isEmpty()) return emptyList()
+        val from = head
+        return if (from == null) points else listOf(from) + points
+    }
+
+    private suspend fun walk(route: List<InkPoint>, msPerLeg: Int) {
+        if (route.isEmpty()) return
+        path = emptyList()
+        head = route.first()
+        for (i in 1 until route.size) {
+            val a = route[i - 1]
+            val b = route[i]
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(msPerLeg, easing = LinearEasing)) {
+                val t = value
+                head = InkPoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+            }
+            path = path + b
+        }
+    }
+}
+
+@Composable
+fun rememberInkPlayer(canShow: () -> Boolean = { true }): InkPlayer = remember { InkPlayer(canShow) }
+
+/**
+ * The pearl, its trail, the ring and the words.
  *
  * The press is bound to the pearl: the core moves it to the control first and taps second, so the
  * same surface has to be able to show three things at once — the path it took, where it is now,
@@ -163,6 +285,7 @@ data class InkPoint(val x: Float, val y: Float)
  * @param target the control it will press; a ring closes on it. Null draws no ring.
  * @param pressed true for the instant of the tap: the ring fills and a tick appears, so a
  *        screenshot of the press cannot be mistaken for a screenshot of the approach.
+ * @param label what it is pressing, written beside the ring. Empty draws nothing.
  */
 @Composable
 fun CursorInkOverlay(
@@ -171,11 +294,12 @@ fun CursorInkOverlay(
     target: InkPoint?,
     pressed: Boolean,
     modifier: Modifier = Modifier,
+    label: String = "",
     pearlRadius: Dp = 9.dp,
     ringRadius: Dp = 22.dp
 ) {
     Canvas(modifier.fillMaxSize().semantics { contentDescription = "agent-ink" }) {
-        drawInk(path, head, target, pressed, pearlRadius.toPx(), ringRadius.toPx())
+        drawInk(path, head, target, pressed, pearlRadius.toPx(), ringRadius.toPx(), label)
     }
 }
 
@@ -189,7 +313,8 @@ fun DrawScope.drawInk(
     target: InkPoint?,
     pressed: Boolean,
     pearlPx: Float,
-    ringPx: Float
+    ringPx: Float,
+    label: String = ""
 ) {
     // The trail: a tapering gold line, brightest at the pearl. Straight segments, because the
     // core reports the points it actually visited and a curve through them would be a claim
@@ -239,6 +364,20 @@ fun DrawScope.drawInk(
             }
             drawPath(tick, Gold, style = Stroke(width = 3.5f, cap = StrokeCap.Round))
         }
+        if (label.isNotBlank()) {
+            // What it is about to press, beside the ring: a pearl with no words is a mystery,
+            // and the whole point of drawing the press is that he can see what it is pressing.
+            val paint = android.graphics.Paint().apply {
+                isAntiAlias = true
+                color = android.graphics.Color.argb(235, 255, 243, 214)
+                textSize = ringPx * 0.95f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            val w = paint.measureText(label)
+            val x = (c.x - w / 2f).coerceAtLeast(ringPx)
+            val y = (c.y - ringPx * 1.6f).coerceAtLeast(ringPx * 2f)
+            drawContext.canvas.nativeCanvas.drawText(label, x, y, paint)
+        }
     }
 
     // The pearl.
@@ -258,60 +397,6 @@ fun DrawScope.drawInk(
         drawCircle(color = Cream, radius = pearlPx * 0.55f, center = h)
     }
 }
-
-/**
- * Drives the pearl along a path and says when it has arrived.
- *
- * The core hands over the points it wants the press to come from, the player walks the pearl
- * along them at a speed the eye can follow, and only then does the caller tap. Without this the
- * pearl would teleport and the press would look unbound, which is the one thing the orb's own
- * cursor was built to avoid.
- */
-class InkPlayer {
-    var head by mutableStateOf<InkPoint?>(null)
-        private set
-    var path by mutableStateOf<List<InkPoint>>(emptyList())
-        private set
-    var pressed by mutableStateOf(false)
-        private set
-
-    private val progress = Animatable(0f)
-
-    /** Walks the pearl to [points] and suspends until it is there. */
-    suspend fun travelTo(points: List<InkPoint>, msPerLeg: Int = 220) {
-        if (points.isEmpty()) return
-        val from = head
-        val route = if (from == null) points else listOf(from) + points
-        path = emptyList()
-        head = route.first()
-        for (i in 1 until route.size) {
-            val a = route[i - 1]
-            val b = route[i]
-            progress.snapTo(0f)
-            progress.animateTo(1f, tween(msPerLeg, easing = LinearEasing)) {
-                val t = value
-                head = InkPoint(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-            }
-            path = path + b
-        }
-    }
-
-    /** The tap, drawn and then released. */
-    suspend fun press(holdMs: Long = 180L) {
-        pressed = true
-        kotlinx.coroutines.delay(holdMs)
-        pressed = false
-    }
-
-    fun clear() {
-        head = null
-        path = emptyList()
-        pressed = false
-    }
-}
-
-@Composable
-fun rememberInkPlayer(): InkPlayer = remember { InkPlayer() }
 
 // ---- 3. the reply bubble -------------------------------------------------------------------
 
@@ -549,11 +634,12 @@ fun AgentDemoStage() {
 
             phase = AgentPhase.ACTING
             detail = "بحَرّك المؤشر على الزرار"
-            player.travelTo(listOf(InkPoint(300f, 820f), InkPoint(560f, 1000f), target))
+            player.travelTo(listOf(InkPoint(300f, 820f), InkPoint(560f, 1000f)))
             phase = AgentPhase.WAITING
             detail = "مستني التأكيد"
-            player.press()
-            kotlinx.coroutines.delay(700)
+            // The contract in one call: it arrives, or it says it could not be drawn and nothing
+            // is pressed.
+            player.pressAt(target, "الواي فاي")
 
             phase = AgentPhase.DONE
             detail = ""
@@ -567,7 +653,7 @@ fun AgentDemoStage() {
         status = AgentStatus(phase, detail),
         reply = reply,
         player = player,
-        target = target,
+        target = player.target,
         onStop = {},
         onSubmit = {},
         onCancel = {},
