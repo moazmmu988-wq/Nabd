@@ -19,7 +19,8 @@ object Egyptian {
         DEVICE, APPS, SCREENS,
         SPEND, MY_TASKS, DONE_TASK, REPEAT, CORRECTION, TIME_NOW,
         VOLUME_UP, VOLUME_DOWN, MUTE, MUSIC, FLASHLIGHT,
-        HOME, RECENTS, SHADE, COPY, PASTE, PREFERENCE, SEND, CONFIRM,
+        HOME, RECENTS, SHADE, COPY, PASTE, PREFERENCE, SEND, CONFIRM, NOTIFY_ALOUD_ON, NOTIFY_ALOUD_OFF,
+        TIMER_CANCEL, TIMER_LEFT, LOG_LAST,
         HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
         UNKNOWN
     }
@@ -55,7 +56,12 @@ object Egyptian {
      */
     fun foldWord(word: String): String {
         val f = foldBare(word)
-        return if (f.length > 4 && f.startsWith("ال")) f.substring(2) else f
+        // «الواي فاي» و«واي فاي»، «للرئيسية» و«الرئيسية»: the article, however he leans on it.
+        return when {
+            f.length > 4 && f.startsWith("لل") -> f.substring(2)
+            f.length > 4 && f.startsWith("ال") -> f.substring(2)
+            else -> f
+        }
     }
 
     /** The same folding without the article rule: «الشغل» stays «الشغل», so it is a noun. */
@@ -89,7 +95,11 @@ object Egyptian {
         fun has(vararg words: String): Boolean = words.any { it in f }
 
         /** «واي فاي» is two words but one thing, so phrases are matched on the whole clause. */
-        fun hasPhrase(vararg phrases: String): Boolean = phrases.any { joined.contains(it) }
+        fun hasPhrase(vararg phrases: String): Boolean {
+            // The phrases are folded too, so «السجل» and «سجل» and «جرى» and «جري» all work.
+            val j = joined
+            return phrases.any { p -> p.isNotBlank() && j.contains(fold(p)) }
+        }
         fun startsWith(vararg words: String): Boolean = n > 0 && f[0] in words
 
         /** A verb is matched on the word as he said it: «الشغل» is work, «شغل» is play/open. */
@@ -144,15 +154,20 @@ object Egyptian {
     private val DEBT_WORDS = setOf("استلفت", "سلفت", "مديون", "عليا", "دين", "قرض")
     private val SPEND_WORDS = setOf("صرفت", "دفعت", "خرج", "مصروف", "مصاريف")
     private val DONE_WORDS = setOf("خلصت", "كملت", "انجزت", "عملت")
-    private val REPEAT_WORDS = foldedSet("كرر", "كررها", "كرري", "كررلي", "تاني", "اعملها تاني", "نفس الحاجه")
+    private val REPEAT_WORDS = foldedSet(
+        "كرر", "كررها", "كرري", "كررلي", "تاني", "اعملها تاني", "نفس الحاجه",
+        "قولها تاني", "قوله تاني", "عيدها", "عيد", "قول تاني", "كرر تاني"
+    )
     private val CORRECTION_WORDS = setOf("لا", "لأ", "لاء", "قصدي", "قصدت", "غلط", "مش")
     private val LOUDER = setOf("علي", "كبر", "ارفع", "زود")
-    private val SOFTER = setOf("وطي", "صغر", "اخفض", "قلل")
-    private val SILENT = setOf("اكتم", "اسكت", "صامت", "mute")
+    private val SOFTER = setOf("وطي", "صغر", "اخفض", "قلل", "نزل", "انزل", "نزلي")
+    private val SILENT = setOf("اكتم", "اسكت", "صامت", "mute", "اقفل", "اقفلي")
     private val MUSIC_WORDS = setOf("موسيقي", "اغاني", "اغنيه", "اغنية", "الاغاني", "الموسيقي")
     private val LIGHT_WORDS = setOf("كشاف", "الكشاف", "فلاش", "النور", "التورش")
-    private val HOME_WORDS = setOf("الرئيسيه", "هوم", "الرئيسية", "البدايه")
-    private val RECENTS_WORDS = setOf("الاخيره", "الاخيرة", "ريكيتس", "recent", "recents")
+    private val HOME_WORDS = setOf(
+        "رييسيه", "رئيسيه", "رئيسية", "هوم", "home", "بدايه", "الرئيسيه", "الرئيسية"
+    )
+    private val RECENTS_WORDS = setOf("اخيره", "اخيرة", "ريكيتس", "recent", "recents", "الاخيره")
     private val SHADE_WORDS = setOf("لوحه", "لوحة", "الشيد", "shade")
     private val WHATSAPP_WORDS = setOf("واتساب", "واتس", "whatsapp", "وتساب")
     private val SEND_WORDS = setOf("ابعت", "ابعتها", "رساله", "شات", "قول")
@@ -192,6 +207,9 @@ object Egyptian {
     private val BYE = foldedSet("سلام", "باي", "تصبح على خير", "bye", "goodbye")
 
     /** The pieces that only glue a sentence together. */
+    /** Words that belong to talking, never to the name of an app. */
+    private val CHAT_WORDS = setOf("اشوف", "أشوف", "شوف", "بص", "بقي", "بقى", "تاني", "دلوقتي", "كمان")
+
     private val FILLER = setOf(
         "لي", "لى", "لو", "بس", "كده", "كدا", "بقي", "بقى", "يا", "من", "على", "علي",
         "في", "ف", "الى", "الي", "ل", "عن", "مع", "دلوقتي", "الان", "هو", "هي",
@@ -245,7 +263,8 @@ object Egyptian {
     fun isVerb(word: String): Boolean = word in OPEN_VERBS || word in TAP_VERBS || word in TYPE_VERBS ||
         word in DOWN_WORDS || word in UP_WORDS || word in BACK_WORDS || word in WAIT_WORDS ||
         word in TIMER_WORDS || word in REMIND_WORDS || word in EXPENSE_WORDS || word in TASK_WORDS ||
-        word in CALL_WORDS || word in READ_WORDS || word in TASK_STARTERS
+        word in CALL_WORDS || word in READ_WORDS || word in TASK_STARTERS ||
+        word == "ابعت" || word == "ابعتها" || word == "قولها"
 
     /** Every known thing in the sentence, in the order he said them. */
     fun plan(sentence: String, knows: (String) -> Boolean = { false }): List<Step> =
@@ -297,10 +316,24 @@ object Egyptian {
         if (c.has(*RECENTS_WORDS.toTypedArray()) && c.has("تطبيقات", "برامج", "شاشه", "المفتوحه")) {
             return Step(Kind.RECENTS, original = clause)
         }
-        if (c.has(*HOME_WORDS.toTypedArray()) &&
-            !c.hasVerb(*OPEN_VERBS.toTypedArray()) && !c.has(*WHATSAPP_WORDS.toTypedArray())
-        ) {
+        // «روح للرئيسية» و«الرئيسية»: the home key, whatever verb is in front of it.
+        if (c.has(*HOME_WORDS.toTypedArray()) && c.n <= 4 && !c.has(*WHATSAPP_WORDS.toTypedArray())) {
             return Step(Kind.HOME, original = clause)
+        }
+
+        // ---- what actually happened, from the on-phone log ----
+        if (c.hasPhrase("ايه اللي حصل", "اخر حاجه حصلت", "السجل", "اللوج", "ايه اللي جرى") ||
+            (c.has("حصل") && c.has("ايه", "اخر"))
+        ) {
+            return Step(Kind.LOG_LAST, original = clause)
+        }
+
+        // ---- reading them out loud, which he has to ask for ----
+        if (c.has("اشعارات") &&
+            c.has("اقرا", "اقرالي", "تقرا", "قرايه", "قراءة", "قولي", "بصوت", "لوحدك")
+        ) {
+            val off = c.has("بلاش", "وقف", "متبقاش", "قفل", "اقفل", "بطلي")
+            return Step(if (off) Kind.NOTIFY_ALOUD_OFF else Kind.NOTIFY_ALOUD_ON, original = clause)
         }
 
         // ---- his notifications ----
@@ -371,7 +404,7 @@ object Egyptian {
 
         // ---- money in, and money owed ----
         if (c.has(*INCOME_WORDS.toTypedArray()) &&
-            (Regex("\\d").containsMatchIn(clause) || c.has("مرتب", "راتب"))
+            (Regex("\\d").containsMatchIn(clause) || Numbers.toInt(clause) != null || c.has("مرتب", "راتب"))
         ) {
             return Step(Kind.INCOME, original = clause)
         }
@@ -446,7 +479,14 @@ object Egyptian {
         }
 
         // ---- the things he adds up ----
-        if (c.has(*TIMER_WORDS.toTypedArray())) return Step(Kind.TIMER, original = clause)
+        if (c.has(*TIMER_WORDS.toTypedArray())) {
+            // «فاضل كام على المؤقت» is a question, «وقف المؤقت» is the off switch.
+            val left = c.has("فاضل", "باقي", "كام", "قد")
+            val stop = c.has("وقف", "الغي", "امسح", "اقفل", "شيل", "الغيه", "بطلي")
+            if (left) return Step(Kind.TIMER_LEFT, original = clause)
+            if (stop) return Step(Kind.TIMER_CANCEL, original = clause)
+            return Step(Kind.TIMER, original = clause)
+        }
         if (c.has(*REMIND_WORDS.toTypedArray())) {
             // «نبهني بعد 10 دقايق» is a countdown, not a clock time.
             val countdown = c.has("بعد") &&
@@ -486,11 +526,22 @@ object Egyptian {
             }
             val name = tidy(c.restFrom(from))
             if (name.isBlank()) return Step(Kind.OPEN_APP, original = clause)
+            // «هات الريبو أشوف» is a sentence, not an app name: if the name is long and the
+            // phone does not have an app by that name, this is a question for the model, not a
+            // wrong guess about which app to open.
+            // «هات الريبو أشوف» مش اسم تطبيق: كلمة من كلام الكلام نفسه معناها إن الجملة سؤال،
+            // والموديل يرد عليها أحسن من إن نبض يسأل «تقصد أنهي تطبيق؟».
+            val tooLong = name.split(Regex("\\s+")).size >= 3
+            val chatty = c.f.drop(from).any { it in CHAT_WORDS }
+            if (!knows(name) && (tooLong || chatty)) {
+                return Step(Kind.UNKNOWN, original = clause)
+            }
             return Step(Kind.OPEN_APP, target = name, original = clause)
         }
 
         // ---- a message for someone, waiting for his yes ----
-        if (c.has(*WHATSAPP_WORDS.toTypedArray()) && c.has("ابعت", "رساله", "قول", "قولها")) {
+        val sending = c.has("ابعت", "ابعتها", "رساله", "قول", "قولها")
+        if (sending && (c.has(*WHATSAPP_WORDS.toTypedArray()) || c.hasVerb("ابعت", "ابعتها"))) {
             val at = c.f.indexOfFirst { it == "ل" || it == "لـ" || (it.startsWith("ل") && it.length > 3) }
             if (at >= 0 && at < c.n - 1) {
                 val joinedContact = c.f[at].length > 1 && c.f[at].startsWith("ل")
@@ -523,7 +574,7 @@ object Egyptian {
         val device = c.has(*DEVICE_WORDS.toTypedArray()) || c.hasPhrase("واي فاي")
         if (device) {
             val asking = c.has(*ASKING.toTypedArray())
-            if (!asking && SettingsScreens.find(clause) != null) {
+            if (!asking && c.n <= 3 && SettingsScreens.find(clause) != null) {
                 return Step(Kind.OPEN_SCREEN, target = "", extra = tidy(clause), original = clause)
             }
             val what = when {
@@ -536,7 +587,7 @@ object Egyptian {
         }
 
         // ---- «الواي فاي» on its own: he named the screen, not the verb ----
-        if (SettingsScreens.find(clause) != null) {
+        if (c.n <= 3 && SettingsScreens.find(clause) != null) {
             return Step(Kind.OPEN_SCREEN, target = "", extra = tidy(clause), original = clause)
         }
 

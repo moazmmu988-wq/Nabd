@@ -17,6 +17,28 @@ class NabdNotifications : NotificationListenerService() {
         runCatching { NabdLog.record(this, "إشعارات", "الوصول للإشعارات اتوصل") }
     }
 
+    /**
+     * Every notification that arrives while the listener is connected is kept, newest last, so
+     * the orb can say it out loud - but only if he turned that on. Nothing is kept beyond the
+     * last few, and nothing is written to disk.
+     */
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val n = sbn ?: return
+        if (n.packageName == packageName) return
+        val e = n.notification.extras
+        val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = (e.getCharSequence(Notification.EXTRA_TEXT)
+            ?: e.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()
+        if (title.isBlank() && text.isBlank()) return
+        // A group summary repeats what its children already said.
+        if ((n.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        synchronized(fresh) {
+            if (fresh.any { it.key == n.key }) return
+            fresh.add(Item(appLabel(this, n.packageName), title, text, n.key, n.packageName))
+            while (fresh.size > MAX_FRESH) fresh.removeAt(0)
+        }
+    }
+
     override fun onListenerDisconnected() {
         if (live === this) live = null
     }
@@ -30,6 +52,39 @@ class NabdNotifications : NotificationListenerService() {
 
     companion object {
         @Volatile private var live: NabdNotifications? = null
+
+        /** The switch he turns on. Off by default: nothing reads in the background. */
+        const val ALOUD_KEY = "read_aloud"
+        private const val MAX_FRESH = 8
+        private val fresh = ArrayList<Item>()
+
+        fun aloudOn(ctx: Context): Boolean = Tone.get(ctx, ALOUD_KEY) != null
+
+        fun setAloud(ctx: Context, on: Boolean) {
+            if (on) {
+                Tone.remember(ctx, ALOUD_KEY, "معاذ طلب مني أقرا الإشعارات الجديدة بصوت وأنا شغال")
+            } else {
+                Tone.forget(ctx, ALOUD_KEY)
+            }
+        }
+
+        /**
+         * What arrived since the last call, and it is handed over once. Empty when the switch is
+         * off, which is the default: an assistant that starts talking about his notifications
+         * without being asked is not a feature.
+         */
+        fun takeNew(ctx: Context, limit: Int = 2): List<Item> {
+            if (!aloudOn(ctx) || live == null) return emptyList()
+            synchronized(fresh) {
+                if (fresh.isEmpty()) return emptyList()
+                val out = fresh.take(limit)
+                repeat(out.size) { if (fresh.isNotEmpty()) fresh.removeAt(0) }
+                return out
+            }
+        }
+
+        /** For the switch itself: is there anything waiting to be said right now. */
+        fun waiting(): Int = synchronized(fresh) { fresh.size }
 
         fun connected(): Boolean = live != null
 
