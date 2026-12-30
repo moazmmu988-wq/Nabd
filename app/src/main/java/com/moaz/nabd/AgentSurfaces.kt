@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -592,14 +594,9 @@ fun rememberInkDemo(player: InkPlayer, target: InkPoint?): () -> Unit {
     return {
         val t = target ?: InkPoint(0f, 0f)
         scope.launch {
-            player.travelTo(
-                listOf(
-                    InkPoint(t.x - 220f, t.y - 160f),
-                    InkPoint(t.x - 90f, t.y - 40f),
-                    t
-                )
-            )
-            player.press()
+            player.travelTo(listOf(InkPoint(t.x - 220f, t.y - 160f), InkPoint(t.x - 90f, t.y - 40f)))
+            // The whole gesture, through the one call that decides whether a tap may happen.
+            player.pressAt(t, "")
         }
     }
 }
