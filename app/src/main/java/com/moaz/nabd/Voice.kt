@@ -54,6 +54,8 @@ internal class AudioFocus(private val ctx: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(attrs())
+                // A listener is mandatory the moment pause-on-duck is asked for.
+                .setOnAudioFocusChangeListener { }
                 .setWillPauseWhenDucked(true)
                 .build()
             request = r
