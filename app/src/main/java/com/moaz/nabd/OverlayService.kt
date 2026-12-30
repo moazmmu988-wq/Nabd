@@ -550,11 +550,12 @@ class OverlayService : Service() {
         // state. This used to be a second copy of that table and the copy was missing WAITING,
         // so the orb asked him to press a place without saying a word. A new state can no
         // longer come out wordless.
-        val line = when {
+        val line = state.bubble(
+            answer,
+            orb?.muted == true,
             // The learn prompt is a sentence, not a state name: he has to know what to press.
-            state == OrbState.WAITING && !answer.isNullOrBlank() -> answer
-            else -> state.bubble(answer, orb?.muted == true)
-        }
+            waitingOn = if (state == OrbState.WAITING) answer else null
+        )
         val keep = state == OrbState.SUCCESS || state == OrbState.ERROR || state == OrbState.SPEAKING
         when {
             !line.isNullOrBlank() -> showBubble(line, keep)
