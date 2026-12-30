@@ -55,7 +55,12 @@ object Egyptian {
      */
     fun foldWord(word: String): String {
         val f = foldBare(word)
-        return if (f.length > 4 && f.startsWith("ال")) f.substring(2) else f
+        // «الواي فاي» و«واي فاي»، «للرئيسية» و«الرئيسية»: the article, however he leans on it.
+        return when {
+            f.length > 4 && f.startsWith("لل") -> f.substring(2)
+            f.length > 4 && f.startsWith("ال") -> f.substring(2)
+            else -> f
+        }
     }
 
     /** The same folding without the article rule: «الشغل» stays «الشغل», so it is a noun. */
@@ -144,15 +149,20 @@ object Egyptian {
     private val DEBT_WORDS = setOf("استلفت", "سلفت", "مديون", "عليا", "دين", "قرض")
     private val SPEND_WORDS = setOf("صرفت", "دفعت", "خرج", "مصروف", "مصاريف")
     private val DONE_WORDS = setOf("خلصت", "كملت", "انجزت", "عملت")
-    private val REPEAT_WORDS = foldedSet("كرر", "كررها", "كرري", "كررلي", "تاني", "اعملها تاني", "نفس الحاجه")
+    private val REPEAT_WORDS = foldedSet(
+        "كرر", "كررها", "كرري", "كررلي", "تاني", "اعملها تاني", "نفس الحاجه",
+        "قولها تاني", "قوله تاني", "عيدها", "عيد", "قول تاني", "كرر تاني"
+    )
     private val CORRECTION_WORDS = setOf("لا", "لأ", "لاء", "قصدي", "قصدت", "غلط", "مش")
     private val LOUDER = setOf("علي", "كبر", "ارفع", "زود")
-    private val SOFTER = setOf("وطي", "صغر", "اخفض", "قلل")
+    private val SOFTER = setOf("وطي", "صغر", "اخفض", "قلل", "نزل", "انزل", "نزلي")
     private val SILENT = setOf("اكتم", "اسكت", "صامت", "mute")
     private val MUSIC_WORDS = setOf("موسيقي", "اغاني", "اغنيه", "اغنية", "الاغاني", "الموسيقي")
     private val LIGHT_WORDS = setOf("كشاف", "الكشاف", "فلاش", "النور", "التورش")
-    private val HOME_WORDS = setOf("الرئيسيه", "هوم", "الرئيسية", "البدايه")
-    private val RECENTS_WORDS = setOf("الاخيره", "الاخيرة", "ريكيتس", "recent", "recents")
+    private val HOME_WORDS = setOf(
+        "رييسيه", "رئيسيه", "رئيسية", "هوم", "home", "بدايه", "الرئيسيه", "الرئيسية"
+    )
+    private val RECENTS_WORDS = setOf("اخيره", "اخيرة", "ريكيتس", "recent", "recents", "الاخيره")
     private val SHADE_WORDS = setOf("لوحه", "لوحة", "الشيد", "shade")
     private val WHATSAPP_WORDS = setOf("واتساب", "واتس", "whatsapp", "وتساب")
     private val SEND_WORDS = setOf("ابعت", "ابعتها", "رساله", "شات", "قول")
@@ -245,7 +255,8 @@ object Egyptian {
     fun isVerb(word: String): Boolean = word in OPEN_VERBS || word in TAP_VERBS || word in TYPE_VERBS ||
         word in DOWN_WORDS || word in UP_WORDS || word in BACK_WORDS || word in WAIT_WORDS ||
         word in TIMER_WORDS || word in REMIND_WORDS || word in EXPENSE_WORDS || word in TASK_WORDS ||
-        word in CALL_WORDS || word in READ_WORDS || word in TASK_STARTERS
+        word in CALL_WORDS || word in READ_WORDS || word in TASK_STARTERS ||
+        word == "ابعت" || word == "ابعتها" || word == "قولها"
 
     /** Every known thing in the sentence, in the order he said them. */
     fun plan(sentence: String, knows: (String) -> Boolean = { false }): List<Step> =
@@ -297,9 +308,8 @@ object Egyptian {
         if (c.has(*RECENTS_WORDS.toTypedArray()) && c.has("تطبيقات", "برامج", "شاشه", "المفتوحه")) {
             return Step(Kind.RECENTS, original = clause)
         }
-        if (c.has(*HOME_WORDS.toTypedArray()) &&
-            !c.hasVerb(*OPEN_VERBS.toTypedArray()) && !c.has(*WHATSAPP_WORDS.toTypedArray())
-        ) {
+        // «روح للرئيسية» و«الرئيسية»: the home key, whatever verb is in front of it.
+        if (c.has(*HOME_WORDS.toTypedArray()) && c.n <= 4 && !c.has(*WHATSAPP_WORDS.toTypedArray())) {
             return Step(Kind.HOME, original = clause)
         }
 
@@ -371,7 +381,7 @@ object Egyptian {
 
         // ---- money in, and money owed ----
         if (c.has(*INCOME_WORDS.toTypedArray()) &&
-            (Regex("\\d").containsMatchIn(clause) || c.has("مرتب", "راتب"))
+            (Regex("\\d").containsMatchIn(clause) || Numbers.toInt(clause) != null || c.has("مرتب", "راتب"))
         ) {
             return Step(Kind.INCOME, original = clause)
         }
@@ -490,7 +500,8 @@ object Egyptian {
         }
 
         // ---- a message for someone, waiting for his yes ----
-        if (c.has(*WHATSAPP_WORDS.toTypedArray()) && c.has("ابعت", "رساله", "قول", "قولها")) {
+        val sending = c.has("ابعت", "ابعتها", "رساله", "قول", "قولها")
+        if (sending && (c.has(*WHATSAPP_WORDS.toTypedArray()) || c.hasVerb("ابعت", "ابعتها"))) {
             val at = c.f.indexOfFirst { it == "ل" || it == "لـ" || (it.startsWith("ل") && it.length > 3) }
             if (at >= 0 && at < c.n - 1) {
                 val joinedContact = c.f[at].length > 1 && c.f[at].startsWith("ل")
