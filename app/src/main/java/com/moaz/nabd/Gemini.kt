@@ -216,3 +216,18 @@ object Gemini {
         }
     }
 }
+
+/** Picks a model once, then remembers it. Google retires model ids, so it asks the live list. */
+object ModelChoice {
+    private const val PREFS = "nabd"
+    private const val KEY = "model"
+
+    fun resolve(ctx: android.content.Context, key: String): String {
+        val prefs = ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY, null)
+        if (!saved.isNullOrBlank()) return saved
+        val chosen = Gemini.chooseModel(Gemini.listModels(key))
+        prefs.edit().putString(KEY, chosen).apply()
+        return chosen
+    }
+}

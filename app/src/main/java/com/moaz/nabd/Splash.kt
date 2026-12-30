@@ -1,68 +1,110 @@
 package com.moaz.nabd
 
+import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.sin
+
+/** A custom animation dropped into res/raw, if one is there. */
+sealed class MotionAsset {
+    data class Mp4(val id: Int) : MotionAsset()
+    data class Json(val id: Int) : MotionAsset()
+
+    companion object {
+        /** Looked up by name, so dropping the file in needs no code change and no rebuild of this. */
+        fun find(ctx: Context, name: String): MotionAsset? {
+            val mp4 = ctx.resources.getIdentifier(name, "raw", ctx.packageName)
+            if (mp4 != 0) return Mp4(mp4)
+            val json = ctx.resources.getIdentifier(name, "raw", ctx.packageName)
+            if (json != 0) return Json(json)
+            return null
+        }
+    }
+}
 
 /**
- * Launch: 3s of motion on flat #08090C (no text), then the name نَبْض, then a hold until
- * the home screen underneath has actually drawn, then a short crossfade onto the resting
- * orb. The orb's geometry is the home screen's, so nothing jumps at the handover.
+ * The preview's launch: 2200ms of motion on #08090c, then the wordmark, then a hold until the
+ * app underneath is ready, then a 500ms fade. If res/raw/intro_animation.(mp4|json) exists it
+ * plays that instead.
  */
 @Composable
 fun SplashOverlay(
     ready: Boolean,
     onFinished: () -> Unit,
-    frozenAtMs: Long? = null
+    frozenAtMs: Long? = null,
+    replayKey: Int = 0
 ) {
-    val clock = rememberOrbClock("splash", frozenAtMs)
-    var showName by remember { mutableStateOf(frozenAtMs != null && frozenAtMs >= 3000L) }
-    var finishing by remember { mutableStateOf(false) }
+    var t by remember(replayKey) { mutableLongStateOf(0L) }
+    var finishing by remember(replayKey) { mutableStateOf(false) }
+    var showWord by remember(replayKey) { mutableStateOf(frozenAtMs != null && frozenAtMs >= 990L) }
 
     val fade by animateFloatAsState(
         targetValue = if (finishing) 0f else 1f,
-        animationSpec = tween(380),
+        animationSpec = tween(500),
         label = "splashFade",
         finishedListener = { if (finishing) onFinished() }
     )
-    val nameAlpha by animateFloatAsState(
-        targetValue = if (showName) 1f else 0f,
-        animationSpec = tween(420),
-        label = "splashName"
+    val wordAlpha by animateFloatAsState(
+        targetValue = if (showWord) 1f else 0f,
+        animationSpec = tween(700),
+        label = "splashWord"
     )
 
-    LaunchedEffect(frozenAtMs) {
-        if (frozenAtMs == null) {
-            delay(3000)
-            showName = true
+    LaunchedEffect(replayKey, frozenAtMs) {
+        if (frozenAtMs != null) {
+            t = frozenAtMs
+            return@LaunchedEffect
         }
+        t = 0L
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            t = (now - start) / 1_000_000L
+            if (t >= SPLASH_MS) break
+        }
+        showWord = true
     }
-    LaunchedEffect(ready, frozenAtMs) {
+    LaunchedEffect(replayKey) {
         if (frozenAtMs != null) return@LaunchedEffect
-        delay(3400)
+        delay(SPLASH_MS + 420)
+        showWord = true
         while (!ready) delay(40)
-        delay(200)
+        delay(120)
         finishing = true
     }
+
+    val asset = remember { MotionAsset.find(ctx = LocalCtx(), name = "intro_animation") }
 
     Box(
         Modifier
@@ -71,22 +113,98 @@ fun SplashOverlay(
             .graphicsLayer { alpha = fade }
             .semantics { contentDescription = "splash-stage" }
     ) {
-        OrbStage(clock, ::splashFrame, Modifier.fillMaxSize(), drawBackdropLayer = false)
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = OrbGeom.nameTop(maxWidth, maxHeight))
-            ) {
-                Text(
-                    "نَبْض",
-                    style = NameStyle,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .graphicsLayer { alpha = nameAlpha }
-                        .semantics { contentDescription = "splash-name" }
-                )
+        if (asset != null) {
+            AssetAnimation(asset, Modifier.fillMaxSize())
+        } else {
+            Canvas(Modifier.fillMaxSize()) { drawSplash(t, size.width, size.height) }
+        }
+        Column(
+            Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (asset == null) {
+                Box(Modifier.size(256.dp))
             }
+            Text(
+                "نَبْض",
+                style = SplashWordStyle,
+                modifier = Modifier
+                    .graphicsLayer {
+                        alpha = wordAlpha
+                        translationY = (1f - wordAlpha) * 16f
+                    }
+                    .semantics { contentDescription = "splash-name" }
+            )
+            Text(
+                "مساعدك الصوتي الفاخر",
+                style = SplashSubStyle,
+                modifier = Modifier.graphicsLayer { alpha = wordAlpha }
+            )
         }
     }
 }
+
+@Composable
+private fun LocalCtx(): Context = androidx.compose.ui.platform.LocalContext.current
+
+/** The preview's splash drawing, exactly: glow, core, 360 sweep, wave, all driven by p. */
+fun DrawScope.drawSplash(tMs: Long, w: Float, h: Float) {
+    val p = (tMs.toFloat() / SPLASH_MS).coerceIn(0f, 1f)
+    val cx = w / 2f
+    val cy = h / 2f
+    val r = 135f * (minOf(w, h) / 520f) * 1.6f
+    val sweep = ((p - 0.05f) / 0.55f).coerceIn(0f, 1f) * 2f * PI.toFloat()
+    val coreA = ((p - 0.18f) / 0.35f).coerceIn(0f, 1f)
+    val waveA = ((p - 0.36f) / 0.35f).coerceIn(0f, 1f)
+
+    drawCircle(
+        brush = Brush.radialGradient(
+            0f to Gold.copy(alpha = 0.25f * coreA),
+            1f to Color.Transparent,
+            center = Offset(cx, cy),
+            radius = r * 2.1f
+        ),
+        radius = r * 2.1f,
+        center = Offset(cx, cy)
+    )
+
+    drawCircle(
+        brush = Brush.radialGradient(
+            0f to Color(0xFF2B251D),
+            0.55f to Color(0xFF14141A),
+            1f to Obsidian,
+            center = Offset(cx - 35f, cy - 40f),
+            radius = r * 1.15f
+        ),
+        radius = r * (0.85f + 0.15f * coreA),
+        center = Offset(cx, cy),
+        alpha = coreA
+    )
+
+    if (sweep > 0.02f) {
+        drawArc(
+            color = Gold,
+            startAngle = -90f,
+            sweepAngle = sweep * 180f / PI.toFloat(),
+            useCenter = false,
+            topLeft = Offset(cx - r, cy - r),
+            size = androidx.compose.ui.geometry.Size(r * 2f, r * 2f),
+            style = Stroke(width = 4.5f, cap = StrokeCap.Round)
+        )
+    }
+
+    if (waveA > 0.05f) {
+        val ww = r * 1.25f
+        val path = Path()
+        for (i in 0..40) {
+            val u = i / 40f
+            val x = cx - ww / 2f + u * ww
+            val y = cy + sin((u * 4.5f + p * 3f) * PI.toFloat()) * r * 0.28f * sin(u * PI.toFloat()) * waveA
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, color = GoldLight.copy(alpha = waveA), style = Stroke(width = 4f, cap = StrokeCap.Round))
+    }
+}
+
+const val SPLASH_MS = 2200L

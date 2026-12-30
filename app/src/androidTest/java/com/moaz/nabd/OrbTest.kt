@@ -10,7 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** The orb itself: resting, the activation burst frame by frame, and thinking. */
+/** The six orb states, pinned and photographed. */
 @RunWith(AndroidJUnit4::class)
 class OrbTest {
 
@@ -21,37 +21,38 @@ class OrbTest {
         dev.takeScreenshot(File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, name))
     }
 
-    private fun launch(phase: String, freezeAt: Long) {
+    private fun launch(mode: String, state: String, freezeAt: Long, tab: String = "home") {
         dev.executeShellCommand(
-            "am start -W -f 0x10008000 -n com.moaz.nabd/.Harness --es mode orb --es phase $phase --el freezeAtMs $freezeAt"
+            "am start -W -f 0x10008000 -n com.moaz.nabd/.Harness --es mode $mode --es state $state " +
+                "--es tab $tab --el freezeAtMs $freezeAt"
         )
-        Thread.sleep(400)
-        assertNotNull("orb stage missing", dev.wait(Until.findObject(By.desc("orb")), 6000))
+        Thread.sleep(500)
+        assertNotNull("stage missing", dev.wait(Until.findObject(By.desc("orb")), 6000))
     }
 
     @Test
-    fun resting() {
-        launch("REST", 0)
-        shot("orb_rest.png")
-    }
-
-    @Test
-    fun activationFrames() {
-        for (t in longArrayOf(60, 150, 300, 600, 900, 1400, 2000, 2400)) {
-            launch("LISTENING", t)
-            shot("orb_activation_${t}ms.png")
-        }
-    }
-
-    @Test
-    fun thinking() {
-        launch("THINKING", 1200)
+    fun states() {
+        launch("orb", "IDLE", 900)
+        shot("orb_idle.png")
+        launch("orb", "LISTENING", 900)
+        shot("orb_listening.png")
+        launch("orb", "THINKING", 900)
         shot("orb_thinking.png")
+        launch("orb", "SPEAKING", 900)
+        shot("orb_speaking.png")
+        launch("orb", "SUCCESS", 600)
+        shot("orb_success.png")
+        launch("orb", "ERROR", 600)
+        shot("orb_error.png")
     }
 
     @Test
-    fun speaking() {
-        launch("SPEAKING", 800)
-        shot("orb_speaking.png")
+    fun screens() {
+        launch("screen", "IDLE", 0, tab = "expenses")
+        shot("screen_expenses.png")
+        launch("screen", "IDLE", 0, tab = "agenda")
+        shot("screen_agenda.png")
+        launch("orb", "IDLE", 900, tab = "home")
+        shot("screen_home.png")
     }
 }

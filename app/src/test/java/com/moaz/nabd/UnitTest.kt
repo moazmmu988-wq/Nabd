@@ -9,7 +9,7 @@ class UnitTest {
     @Test
     fun wavHeaderIsRiffWavePcm16Mono() {
         val pcm = ByteArray(3200) { 1 }
-        val wav = Recorder.wav(pcm, 16000)
+        val wav = Wav.build(pcm, 16000)
         assertEquals(44 + pcm.size, wav.size)
         assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
         assertEquals("WAVE", String(wav, 8, 4, Charsets.US_ASCII))

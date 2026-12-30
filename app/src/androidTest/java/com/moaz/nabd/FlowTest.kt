@@ -6,13 +6,12 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
-/** The app as he will see it: splash, orb, a real exchange, and the reply on screen. */
+/** The app as he will use it: a typed Egyptian command, and the result landing on the right screen. */
 @RunWith(AndroidJUnit4::class)
 class FlowTest {
 
@@ -23,78 +22,65 @@ class FlowTest {
         dev.takeScreenshot(File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, name))
     }
 
-    private fun startApp(extra: String = "") {
-        dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity $extra")
+    private fun start() {
+        dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
+        assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 25_000))
+        Thread.sleep(500)
+    }
+
+    private fun type(text: String) {
+        val field = dev.wait(Until.findObject(By.desc("cmd-input")), 6000)
+        assertNotNull("command pill missing", field)
+        field.click()
+        Thread.sleep(300)
+        field.text = text
+        Thread.sleep(300)
+        dev.findObject(By.desc("cmd-send")).click()
     }
 
     @Test
-    fun firstRunIsTheOrbNotAKeyForm() {
-        startApp()
-        assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 8000))
-        val orb = dev.wait(Until.findObject(By.desc("orb")), 20_000)
-        assertNotNull("orb never appeared", orb)
-        Thread.sleep(800)
-        shot("app_1_home.png")
-        assertNull("a key form is on screen; he asked for none", dev.findObject(By.clazz("android.widget.EditText")))
+    fun homeLooksLikeThePreview() {
+        start()
+        shot("app_home.png")
+        assertNotNull("KPI row missing", dev.findObject(By.desc("status:" + OrbState.IDLE.label)))
     }
 
     @Test
-    fun micPathStartsAndStops() {
-        dev.executeShellCommand("pm grant com.moaz.nabd android.permission.RECORD_AUDIO")
-        startApp()
-        val orb = dev.wait(Until.findObject(By.desc("orb")), 20_000)
-        assertNotNull("orb never appeared", orb)
-        Thread.sleep(600)
-        orb.click()
-        val listening = dev.wait(Until.findObject(By.desc("status:بسمعك… اضغط تاني لما تخلص")), 6000)
-        assertNotNull("the orb did not enter listening", listening)
-        shot("app_2_listening_mic.png")
-        Thread.sleep(1200)
-        dev.findObject(By.desc("orb")).click()
-        // Silence from the emulator mic: the app must come back with a clear message, not hang.
-        val back = dev.wait(Until.findObject(By.descStartsWith("status:")), 15_000)
-        assertNotNull(back)
-        Thread.sleep(600)
-        shot("app_3_after_silence.png")
-        assertNull("the orb is stuck in thinking", dev.findObject(By.desc("status:بفكر…")))
+    fun typedExpenseLandsOnTheExpensesScreen() {
+        start()
+        type("دفعت 150 جنيه قهوة")
+        val card = dev.wait(Until.findObject(By.descStartsWith("result:")), 10_000)
+        assertNotNull("no result card after the command", card)
+        shot("app_expense_result.png")
+        Thread.sleep(400)
+        dev.findObject(By.desc("dock:المصاريف")).click()
+        Thread.sleep(700)
+        shot("app_expenses_after.png")
+        val total = dev.findObject(By.desc("exp-total"))
+        assertNotNull("expenses screen did not open", total)
+        assertTrue("the expense did not reach the list", total.text.isNotEmpty())
     }
 
-    /** A real recorded sentence through the real pipeline: Gemini answers, the reply lands on screen. */
     @Test
-    fun voiceExchangeEndToEnd() {
-        val instr = InstrumentationRegistry.getInstrumentation()
-        val wav = File(instr.targetContext.filesDir, "voice_in.wav")
-        instr.context.assets.open("voice_test.wav").use { input ->
-            wav.outputStream().use { out -> input.copyTo(out) }
-        }
-        startApp("--es audioFile ${wav.absolutePath}")
-        assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 20_000))
-        Thread.sleep(600)
-        dev.findObject(By.desc("orb")).click()
-        assertNotNull(
-            "did not start listening",
-            dev.wait(Until.findObject(By.desc("status:بسمعك… اضغط تاني لما تخلص")), 6000)
-        )
-        shot("app_4_listening.png")
-        dev.findObject(By.desc("orb")).click()
-        assertNotNull("did not start thinking", dev.wait(Until.findObject(By.desc("status:بفكر…")), 6000))
-        shot("app_5_thinking.png")
+    fun typedReminderLandsOnTheAgenda() {
+        start()
+        type("فكرني بكرة الساعة 9 الصبح أجيب دوا")
+        assertNotNull("no result card", dev.wait(Until.findObject(By.descStartsWith("result:")), 10_000))
+        Thread.sleep(400)
+        dev.findObject(By.desc("dock:الأجندة")).click()
+        Thread.sleep(700)
+        shot("app_agenda_after.png")
+        assertNotNull("the reminder is not in the agenda", dev.wait(Until.findObject(By.desc("rem:أجيب دوا")), 6000))
+    }
 
-        // Wait for the card to leave the idle hint.
-        val deadline = System.currentTimeMillis() + 90_000
-        var text = ""
-        while (System.currentTimeMillis() < deadline) {
-            val node = dev.findObject(By.descStartsWith("reply:"))
-            val t = node?.contentDescription?.removePrefix("reply:") ?: ""
-            if (t.isNotBlank() && !t.startsWith("اضغط على النبض") && !t.startsWith("بسمعك") && !t.startsWith("بفكر")) {
-                text = t
-                break
-            }
-            Thread.sleep(500)
-        }
-        shot("app_6_reply.png")
-        File(instr.targetContext.filesDir, "flow_reply.txt").writeText(text)
-        assertTrue("no reply arrived from Gemini: '$text'", text.isNotBlank())
-        assertTrue("reply has no Arabic: $text", text.any { it in '\u0600'..'\u06FF' })
+    @Test
+    fun typedTimerShowsTheBanner() {
+        start()
+        type("تايمر 3 دقايق للشاي")
+        assertNotNull("no result card", dev.wait(Until.findObject(By.descStartsWith("result:")), 10_000))
+        val clock = dev.wait(Until.findObject(By.desc("timer-clock")), 8000)
+        assertNotNull("the timer banner never appeared", clock)
+        shot("app_timer_banner.png")
+        assertTrue("the timer is not counting", clock.text.contains(":"))
     }
 }
