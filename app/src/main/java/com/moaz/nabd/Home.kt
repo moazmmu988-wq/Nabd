@@ -611,6 +611,13 @@ fun HomeTab(
     frequent: List<String> = emptyList()
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    // The in-app version of the floating circle's deaf window: without the microphone permission
+    // the orb is on screen and cannot hear him, so it must not look like it can. It is re-checked
+    // whenever the state changes, which is when he has just granted the permission and pressed it.
+    val micReady = remember(orbState) {
+        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
     var showLog by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -679,13 +686,14 @@ fun HomeTab(
                     state = orbState,
                     pressed = false,
                     modifier = Modifier.fillMaxSize(),
-                    frozenAtMs = frozenOrbMs
+                    frozenAtMs = frozenOrbMs,
+                    muted = !micReady
                 )
             }
         }
         // The words follow the drawing, not the other way round: the state's own line wins, and
         // only a live transcript may replace it. The status line can never lag behind the orb.
-        val line = orbState.statusLine(status)
+        val line = orbState.statusLine(status, muted = !micReady)
         Text(
             line,
             style = LabelStyle.copy(color = orbState.labelColor),
