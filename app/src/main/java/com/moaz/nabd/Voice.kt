@@ -306,19 +306,23 @@ class Speaker(private val ctx: Context) {
         // Sentence by sentence: the first words come out while the rest is still being made,
         // instead of building the whole answer, converting it, and only then starting.
         val chunks = Speech.sentences(text)
-        val queue = java.util.concurrent.LinkedBlockingQueue<GeminiTts.Audio?>(2)
+        // A LinkedBlockingQueue rejects null, so the end of the stream is a sentinel object:
+        // offering null there threw a NullPointerException on the maker thread and killed the
+        // whole app in the middle of a command.
+        val queue = java.util.concurrent.LinkedBlockingQueue<Any>(2)
+        val end = Any()
         val maker = Thread {
             for (c in chunks) {
                 if (id != generation) break
                 val a = runCatching { GeminiTts.synth(app, key, c) }.getOrNull()
                 if (id != generation) break
                 if (a == null || a.pcm.isEmpty()) {
-                    queue.offer(null)
+                    queue.offer(end)
                     return@Thread
                 }
                 queue.offer(a)
             }
-            queue.offer(null)
+            queue.offer(end)
         }
         maker.isDaemon = true
         maker.name = "nabd-voice-maker"
@@ -338,7 +342,9 @@ class Speaker(private val ctx: Context) {
                 var playedAny = false
                 var missing = false
                 while (true) {
-                    val audio = queue.take() ?: break
+                    val item = queue.take()
+                    if (item === end) break
+                    val audio = item as GeminiTts.Audio
                     if (id != generation) return@Thread
                     lastSource = "gemini"
                     val frames = runCatching {
