@@ -100,8 +100,13 @@ enum class OrbState(val label: String) {
      *
      * With the microphone closed, the states that would otherwise say «سامعك» say they cannot
      * hear instead: the bubble and the grey orb must tell the same story.
+     *
+     * `waitingOn` is separate from `answer` on purpose. A waiting orb asks him for something, and
+     * borrowing the answer to the command before to do it would put the previous command's words
+     * under an orb that is waiting for a tap: the same stale text, one state further along. The
+     * caller that knows what it is waiting for says so; nobody else can make it say it.
      */
-    fun bubble(answer: String?, muted: Boolean = false): String? = when {
+    fun bubble(answer: String?, muted: Boolean = false, waitingOn: String? = null): String? = when {
         muted && micLive -> ORB_MUTED_LABEL
         this == IDLE -> null
         this == LISTENING -> "سامعك… اتكلم"
@@ -109,8 +114,8 @@ enum class OrbState(val label: String) {
         this == THINKING -> "بفهم الأمر…"
         this == ACTING -> "بنفّذ على الشاشة…"
         // While it waits for him it usually has something to say: the line it is waiting on,
-        // «دوس على المكان اللي تقصده». The short form is only for when there is nothing else.
-        this == WAITING -> answer ?: "مستني منك دوسة"
+        // «دوس على المكان اللي تقصده». The short form is only for when the caller has none.
+        this == WAITING -> waitingOn ?: "مستني منك دوسة"
         this == SPEAKING || this == SUCCESS -> answer
         this == ERROR -> answer ?: "مش عارف أعملها"
         else -> null
