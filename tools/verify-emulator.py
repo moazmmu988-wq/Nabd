@@ -137,7 +137,7 @@ def watch(prefix, seconds, every=0.25):
     return samples
 
 
-def burst(prefix, seconds, every=0.4):
+def burst(prefix, seconds, every=0.4, poll=False):
     frames = []
     end = time.time() + seconds
     i = 0
@@ -151,13 +151,26 @@ def burst(prefix, seconds, every=0.4):
             name = os.path.basename(path)
         except subprocess.TimeoutExpired:
             name = None
-        frames.append({"t": t, "frame": name, "notification": notification_text()})
+        frames.append({"t": t, "frame": name,
+                       "notification": notification_text() if poll else ""})
         note("frame %s t=%.2f" % (name or "-", t))
         i += 1
         time.sleep(every)
     with open(os.path.join(SHOTS, prefix + "-frames.json"), "w") as f:
         json.dump(frames, f, ensure_ascii=False, indent=1)
     return frames
+
+
+def wait_idle(timeout=45.0):
+    """The orb ignores a command that arrives while it is still working, so wait for the idle text."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if "يا نبض" in notification_text():
+            note("orb is idle again")
+            return True
+        time.sleep(0.6)
+    note("the orb never said it was idle within %ss" % int(timeout))
+    return False
 
 
 def broadcast(text):
@@ -249,6 +262,7 @@ def main():
         note("OverlayService running=%s" % ("OverlayService" in (shell("dumpsys", "activity", "services", "com.moaz.nabd").stdout or "")))
 
         # ---- 4. a command that needs no screen control: the timing --------
+        wait_idle()
         broadcast("البطارية كام")
         time.sleep(1.0)
         shot("03-cmd-battery-early")
@@ -256,6 +270,7 @@ def main():
         shot("04-cmd-battery-after")
 
         # ---- 5. a command that needs the screen, which is switched off ----
+        wait_idle()
         broadcast("افتح الكاميرا")
         time.sleep(1.0)
         shot("05-cmd-camera-early")
@@ -273,8 +288,13 @@ def main():
     time.sleep(2.5)
     note("accessibility services = " + (shell("settings", "get", "secure",
          "enabled_accessibility_services").stdout or "").strip())
+    wait_idle()
     broadcast("افتح الإعدادات")
-    burst("06-cursor-and-tap", 12.0, every=0.35)
+    wait_idle()
+    # Opening Settings is an intent: nothing is pressed, so no cursor is ever drawn. The press
+    # is what has to be watched, so the next sentence is one whose only outcome is a tap.
+    broadcast("دوس على الواي فاي")
+    burst("06-cursor-and-tap", 16.0, every=0.3)
     shot("06b-after-tap")
 
     # ---- 6. back inside the app: the history strip and the log -----------
