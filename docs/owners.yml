@@ -105,6 +105,7 @@ files:
   TREE.md: "Generated. The folder tree, one row per file with its purpose, its owner area and what it depends on. Written by tools/tree.py on every push; never edit it by hand."
   docs/owners.yml: "This file. Which paths belong to which area, and one line saying what each file is for."
   docs/TEAM.md: "The working rules: who edits what, how a new file gets documented, and how the tree stays true."
+  docs/SPLIT.md: "The four owners and the exact files each one holds, plus the shared list that goes through main. Every file in the repo is in exactly one of those five places."
   tools/tree.py: "Reads the working tree and docs/owners.yml and writes TREE.md. Standard library only, no build dependency, so it can never block the APK."
   README.md: "What نَبْض is, the APK link, the motion spec, the voice flow and the tests."
   .gitignore: "Build output, caches and local junk that must never be committed."

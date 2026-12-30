@@ -17,7 +17,10 @@ has to erase.
 
 ## The areas
 
-Each area is a set of paths and one owner. The current split is in `docs/owners.yml`; the table
+[`docs/SPLIT.md`](SPLIT.md) is the working split: four owners and the exact files each one holds,
+plus the shared list that goes through main.
+
+Each area in `docs/owners.yml` is a set of paths and one owner. The current split is in `docs/owners.yml`; the table
 in `TREE.md` shows it with file counts. In short:
 
 | area | owns |
