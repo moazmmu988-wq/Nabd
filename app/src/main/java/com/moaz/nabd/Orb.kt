@@ -301,8 +301,8 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
         // The specular highlight, fixed to the upper left of the glass
         drawOval(
             brush = Brush.radialGradient(
-                0f to Color.White.copy(alpha = 0.22f),
-                0.34f to Color.White.copy(alpha = 0.06f),
+                0f to Color.White.copy(alpha = 0.15f),
+                0.34f to Color.White.copy(alpha = 0.045f),
                 0.62f to Color.Transparent,
                 1f to Color.Transparent,
                 center = Offset(c.x - r * 0.38f, c.y - r * 0.66f),
@@ -316,11 +316,11 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
         for (i in 0 until 36) {
             val a = (i * 10f - 90f) * PI.toFloat() / 180f
             val major = i % 3 == 0
-            val r1 = r * ((if (major) 40.5f else 42.5f) / 50f)
+            val r1 = r * ((if (major) 41.5f else 43f) / 50f)
             val r2 = r * (46.5f / 50f)
             drawLine(
-                color = if (major) Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.85f * 0.42f)
-                else Color(0xE8, 0xC9, 0x8A).copy(alpha = 0.5f * 0.42f),
+                color = if (major) Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.85f * 0.30f)
+                else Color(0xE8, 0xC9, 0x8A).copy(alpha = 0.5f * 0.30f),
                 start = Offset(c.x + cos(a) * r1, c.y + sin(a) * r1),
                 end = Offset(c.x + cos(a) * r2, c.y + sin(a) * r2),
                 strokeWidth = (if (major) 1.1f else 0.8f) * k,
@@ -391,7 +391,7 @@ private fun DrawScope.drawRibbons(f: OrbFrame, c: Offset, r: Float, k: Float, an
             val rx = 2f * p[6] - p[4]
             val ry = 2f * p[7] - p[5]
             path.cubicTo(px(rx, c, r), py(ry, c, r), px(p[8], c, r), py(p[9], c, r), px(p[10], c, r), py(p[11], c, r))
-            val w = rib.w * 2f * r * RIB_BOX / 100f * 0.72f
+            val w = rib.w * 2f * r * RIB_BOX / 100f * 0.55f
             val a = alpha * rib.a
             val brush = Brush.linearGradient(
                 0f to Color.Transparent,
@@ -402,7 +402,7 @@ private fun DrawScope.drawRibbons(f: OrbFrame, c: Offset, r: Float, k: Float, an
                 end = Offset(px(100f, c, r), py(80f, c, r))
             )
             // The preview blurs these by 0.9px: a wider, fainter pass underneath does the same.
-            drawPath(path, brush, alpha = 0.18f, style = Stroke(width = w * 1.6f, cap = StrokeCap.Round))
+            drawPath(path, brush, alpha = 0.12f, style = Stroke(width = w * 1.6f, cap = StrokeCap.Round))
             drawPath(path, brush, alpha = 1f, style = Stroke(width = w, cap = StrokeCap.Round))
         }
     }
