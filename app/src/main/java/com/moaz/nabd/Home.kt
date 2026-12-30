@@ -418,6 +418,132 @@ fun ActionChip(label: String, desc: String, active: Boolean = false, onClick: ()
     ) { Text(label, style = if (active) GoldTextStyle else GoldTextStyle.copy(color = Gold.copy(alpha = 0.85f))) }
 }
 
+// ---- what it reads, what it sends, what stays ---------------------------------
+
+/**
+ * The plain answer to the question an always-open microphone raises. Every line here is what the
+ * code does, not what it is meant to do. If a change alters what is read, what is sent, or what is
+ * kept, this page moves in the same push, or it becomes a lie.
+ */
+@Composable
+fun PrivacySheet(onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        GlassCard(Modifier.fillMaxWidth()) { PrivacyBody(onClose) }
+    }
+}
+
+@Composable
+fun PrivacyBody(onClose: (() -> Unit)? = null) {
+    Column(Modifier.padding(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("🔒 الخصوصية", style = ScreenTitleStyle)
+            MiniChip("اقفل", "privacy-close", Gold) { onClose?.invoke() }
+        }
+        Text("نَبْض شغال على تليفونك، والكلام ده كله صريح.", style = SmallStyle)
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+            PrivacyHeading("اللي بيقراه")
+            PrivacyLine("الميكروفون: بيسمع طول ما الدايرة شغالة، أو لما تدوس على الدايرة في التطبيق، وبطّل أول ما تقفلها.")
+            PrivacyLine("الشاشة: بيقرا اللي مكتوب عليها وقت ما ينفّذ أمر على تطبيق تاني، عشان يعرف يدوس فين. القراية دي على التليفون ومش بتتبعت.")
+            PrivacyLine("الإشعارات: بس لو فعّلت «إشعارات الفون» بنفسك. بيتقرا اللي على الشاشة وقت ما تسأله، ومفيش إشعارات بتتسجل.")
+            PrivacyLine("مفيش صور ولا تسجيل شاشة: مفيش سكرين شوت ولا فيديو بيتاخد من شاشتك.")
+            PrivacyHeading("اللي بيروح لجوجل")
+            PrivacyLine("كلامك بعد ما يتحول لنص، عشان يفهم الأمر ويكتب الرد.")
+            PrivacyLine("آخر ١٠ تبادلات بينكم: سؤالك وردّ نَبْض، عشان يفهم «طب وليه؟» و«كررها».")
+            PrivacyLine("الأوامر اللي علّمتهاله بإيدك، والتفضيلات اللي قلتها زي «ردود قصيرة».")
+            PrivacyLine("التاريخ واليوم والساعة، عشان يعرف «بكرة» و«الجمعة الجاية».")
+            PrivacyLine("الرد نفسه وقت ما بيتحول لصوت طبيعي. من غير نت بيتكلم بصوت التليفون.")
+            PrivacyLine("تحويل كلامك لنص بيعمله التعرف على الكلام بتاع أندرويد، واللي في أغلب التليفونات بيبعت الصوت لجوجل. ده جزء من النظام مش من نَبْض.")
+            PrivacyLine("مفتاح جوجل اللي شغال بيه مدسوس جوه ملف التطبيق، فأي حد يفك الملف يلاقيه ويستهلك حصتك.")
+            PrivacyLine("ومفيش غير كده. بس خد بالك: أي حاجة نَبْض قالها لك، زي ملخص الشاشة أو الإشعارات، بتبقى جزء من آخر ١٠ تبادلات، فبتتبعت مع السؤال اللي بعده.")
+            PrivacyHeading("اللي بيفضل على التليفون")
+            PrivacyLine("مصاريفك ومهامك وتذكيراتك: قاعدة بيانات على التليفون.")
+            PrivacyLine("السجل: آخر ٦٠ سطر، وتقدر تمسحه من شاشة «السجل».")
+            PrivacyLine("الدروس اللي علّمتهاله، وأسماء التطبيقات اللي علّمتهالك: محفوظة على التليفون.")
+            PrivacyLine("قايمة تطبيقاتك، والتطبيقات اللي بتفتحها وعدد المرات: بتتقري على التليفون عشان يقترحها، ومش بتتبعت.")
+            PrivacyLine("آخر ٤٠ رد: في ذاكرة التطبيق بس، عشر دقايق، وبيتمسحوا لما يقفل.")
+            PrivacyLine("مفيش حساب ومفيش سيرفر بتاعنا: مفيش حاجة بتروح لسيرفر خاص بنَبْض، لأنه مفيش سيرفر.")
+            PrivacyHeading("إزاي توقفه")
+            PrivacyLine("اقفل الدايرة من الإشعار أو من التطبيق: الميكروفون بيتقفل.")
+            PrivacyLine("التحكم في الفون: بيتقفل من إعدادات الوصول في التليفون.")
+            PrivacyLine("الإشعارات: من إعدادات الوصول للإشعارات.")
+        }
+        if (onClose != null) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().clickable { onClose() }.padding(8.dp)
+                    .semantics { contentDescription = "privacy-close-bottom" },
+                contentAlignment = Alignment.Center
+            ) { Text("اقفل", style = SmallStyle) }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyHeading(text: String) {
+    Text(text, style = GoldLabelStyle, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+}
+
+@Composable
+private fun PrivacyLine(text: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Box(Modifier.padding(top = 6.dp).size(4.dp).clip(CircleShape).background(Gold.copy(alpha = 0.7f)))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = BodyStyle)
+    }
+}
+
+/** The way in, on the home screen itself: a microphone he cannot switch off needs a page he can read. */
+@Composable
+fun PrivacyCard(onOpen: () -> Unit) {
+    GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { onOpen() }.padding(14.dp)
+                .semantics { contentDescription = "open-privacy" },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("🔒 إيه اللي بيتقرا وبيتبعت؟", style = LabelStyle.copy(color = Cream))
+                Text("الميكروفون، الشاشة، وجوجل، في صفحة واحدة.", style = SmallStyle)
+            }
+            Text("‹", style = GoldTextStyle)
+        }
+    }
+}
+
+/**
+ * His most-used apps, in the order the brain counted them. The count and the ordering are the
+ * brain's; this only shows them, and opens one when he presses it. An empty list draws nothing,
+ * which is what happens until the brain exposes the count: a made-up order here would be worse
+ * than no row at all.
+ */
+@Composable
+fun FrequentApps(apps: List<String>, onOpen: (String) -> Unit) {
+    if (apps.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            Text("أكتر تطبيقاتك", style = KpiLabelStyle, modifier = Modifier.padding(bottom = 6.dp))
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (a in apps) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(CardDark)
+                            .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(50))
+                            .clickable { onOpen(a) }.padding(horizontal = 12.dp, vertical = 6.dp)
+                            .semantics { contentDescription = "app:" + a }
+                    ) { Text(a, style = ChipStyle) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ChipRow(onChip: (String) -> Unit) {
     Row(
@@ -478,10 +604,13 @@ fun HomeTab(
     onToggleVoice: () -> Unit = {},
     onToggleControl: () -> Unit = {},
     onToggleNotify: () -> Unit = {},
-    frozenOrbMs: Long? = null
+    frozenOrbMs: Long? = null,
+    /** The apps he opens most, in the brain's order. Empty until the brain counts them. */
+    frequent: List<String> = emptyList()
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var showLog by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
@@ -569,11 +698,14 @@ fun HomeTab(
         // again with one press.
         RecentCommands(remember(orbState, result) { recentCommands(ctx) }, onCommand)
         CommandPill(onCommand)
+        FrequentApps(frequent) { onCommand("افتح " + it) }
         ChipRow(onCommand)
         KpiRow(store)
+        PrivacyCard { showPrivacy = true }
         Spacer(Modifier.height(110.dp))
     }
     if (showLog) LogSheet(onClose = { showLog = false })
+    if (showPrivacy) PrivacySheet(onClose = { showPrivacy = false })
 }
 
 @Composable
