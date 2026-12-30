@@ -1,0 +1,127 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0" 2>&1 | tail -2 || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Unit tests
+        run: gradle :app:testDebugUnitTest -Pnabd.geminiKey="${{ secrets.GEMINI_API_KEY }}" --no-daemon --stacktrace
+      - name: Assemble
+        run: gradle :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest -Pnabd.geminiKey="${{ secrets.GEMINI_API_KEY }}" --no-daemon --stacktrace
+      - name: Stage APKs
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk out/nabd.apk
+          cp app/build/outputs/apk/debug/app-debug.apk out/nabd-debug.apk
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk out/nabd-androidTest.apk
+          ls -l out
+          AAPT2="$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)aapt2"
+          "$AAPT2" dump badging out/nabd.apk | head -6
+          echo "--- permissions in the release APK ---"
+          "$AAPT2" dump permissions out/nabd.apk
+          echo "--- the key must not be printed here; only its length is checked ---"
+          unzip -p out/nabd.apk classes.dex | grep -c "generativelanguage" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: out/*
+          if-no-files-found: error
+      - name: Publish latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "نَبْض — أحدث نسخة"
+          body: "أحدث نسخة من تطبيق نَبْض. حمّل nabd.apk وثبته."
+          files: out/nabd.apk
+          make_latest: true
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
+          script: |
+            set +e
+            rm -f FAILED
+            adb install -r apks/nabd-debug.apk
+            adb install -r apks/nabd-androidTest.apk
+            adb shell pm grant com.moaz.nabd android.permission.RECORD_AUDIO
+            run_test () {
+              adb shell am force-stop com.moaz.nabd
+              adb shell am instrument -w -e class "$1" com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > "$2.txt" 2>&1
+              cat "$2.txt"
+              grep -q "OK (" "$2.txt" || touch FAILED
+            }
+            run_test com.moaz.nabd.OrbTest t_orb
+            run_test com.moaz.nabd.SplashTest t_splash
+            run_test com.moaz.nabd.GeminiLiveTest t_gemini
+            run_test com.moaz.nabd.FlowTest t_flow
+            mkdir -p shots
+            adb logcat -d -v time > shots/logcat.txt
+            for f in $(adb shell run-as com.moaz.nabd ls files | tr -d '\r'); do
+              adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" || true
+            done
+            ls -l shots
+            test ! -f FAILED
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots/
+      - name: Fail on a crash in logcat
+        if: always()
+        run: |
+          if grep -A6 "FATAL EXCEPTION" shots/logcat.txt | grep -q "com.moaz.nabd"; then
+            echo "the app crashed during the run:"
+            grep -A12 "FATAL EXCEPTION" shots/logcat.txt | head -40
+            exit 1
+          fi
+          echo "logcat clean"

@@ -1,0 +1,218 @@
+package com.moaz.nabd
+
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * The only place that talks to Gemini. Everything goes through [endpoint], so swapping the
+ * direct API call for a proxy later is a one-line change here and nothing else moves.
+ */
+object Gemini {
+
+    /** Point this at a proxy and the key never has to exist in the APK. */
+    private const val BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+    /**
+     * Model ids are checked against the live list before use: Google retires ids for new
+     * keys (gemini-2.5-flash already answers 404 "no longer available to new users").
+     */
+    private val PREFERRED = listOf(
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest"
+    )
+
+    private const val SYSTEM = """
+انت «نبض»، مساعد صوتي مصري على تليفون المستخدم. اسمه معاذ.
+- اتكلم بالعامية المصرية الطبيعية، ودود ومحترم، من غير مبالغة.
+- ردودك قصيرة: جملة أو جملتين، لأنها بتتقرأ بصوت عالي.
+- من غير رموز تعبيرية، من غير ماركداون، من غير قوائم، ومن غير إيموجي.
+- لو الرسالة الصوتية مش مسموعة أو فاضية، قول بصراحة إنك مسمعتش حاجة واطلب منه يعيد.
+- لو مش متأكد من حاجة، قول إنك مش متأكد، وما تخترعش معلومات.
+""".trimIndent()
+
+    class ApiError(val userMessage: String, val code: Int) : Exception(userMessage)
+
+    // ---- models ----------------------------------------------------------
+
+    fun listModels(key: String): List<String> {
+        val (code, body) = get("$BASE/models?pageSize=200", key)
+        if (code != 200) throw ApiError(mapError(code, body), code)
+        val arr = JSONObject(body).optJSONArray("models") ?: JSONArray()
+        val out = ArrayList<String>()
+        for (i in 0 until arr.length()) {
+            val m = arr.getJSONObject(i)
+            val name = m.optString("name").removePrefix("models/")
+            val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
+            var canGenerate = false
+            for (j in 0 until methods.length()) {
+                if (methods.getString(j) == "generateContent") canGenerate = true
+            }
+            if (!canGenerate) continue
+            val n = name.lowercase()
+            if (n.contains("tts") || n.contains("image") || n.contains("embedding") ||
+                n.contains("transcribe") || n.contains("native-audio") || n.contains("live")
+            ) continue
+            out.add(name)
+        }
+        if (out.isEmpty()) throw ApiError("مفيش موديل متاح للمفتاح ده.", code)
+        return out
+    }
+
+    fun chooseModel(models: List<String>): String {
+        for (p in PREFERRED) {
+            if (models.contains(p)) return p
+        }
+        val flash = models.firstOrNull { it.contains("flash") && !it.contains("pro") }
+        return flash ?: models.first()
+    }
+
+    // ---- generation ------------------------------------------------------
+
+    /** Sends the recorded WAV (or a text prompt when [wav] is null) and returns the reply text. */
+    fun reply(key: String, model: String, wav: ByteArray?, prompt: String? = null): String {
+        val fallbacks = ArrayList<String>()
+        fallbacks.add(model)
+        for (m in listOf("gemini-3.5-flash-lite", "gemini-3.5-flash")) if (m != model) fallbacks.add(m)
+
+        var lastError: ApiError? = null
+        for ((index, m) in fallbacks.withIndex()) {
+            try {
+                return once(key, m, wav, prompt)
+            } catch (e: ApiError) {
+                lastError = e
+                val retryable = e.code == 429 || e.code == 500 || e.code == 503 || e.code == 0
+                if (!retryable) throw e
+                if (index == 0) {
+                    try {
+                        Thread.sleep(700)
+                        return once(key, m, wav, prompt)
+                    } catch (e2: ApiError) {
+                        lastError = e2
+                        if (e2.code != 429 && e2.code != 500 && e2.code != 503 && e2.code != 0) throw e2
+                    }
+                }
+            }
+        }
+        throw lastError ?: ApiError("حصلت مشكلة مش معروفة.", 0)
+    }
+
+    private fun once(key: String, model: String, wav: ByteArray?, prompt: String?): String {
+        val parts = JSONArray()
+        if (wav != null) {
+            parts.put(
+                JSONObject().put(
+                    "inlineData",
+                    JSONObject()
+                        .put("mimeType", "audio/wav")
+                        .put("data", Base64.encodeToString(wav, Base64.NO_WRAP))
+                )
+            )
+            parts.put(JSONObject().put("text", prompt ?: "اسمع الرسالة الصوتية دي ورد عليها."))
+        } else {
+            parts.put(JSONObject().put("text", prompt ?: ""))
+        }
+        val body = JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+            )
+            .put(
+                "systemInstruction",
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM)))
+            )
+            .put(
+                "generationConfig",
+                JSONObject().put("temperature", 0.7).put("maxOutputTokens", 512)
+            )
+            .toString()
+
+        val (code, text) = post("$BASE/models/$model:generateContent", key, body)
+        if (code != 200) throw ApiError(mapError(code, text), code)
+        val root = JSONObject(text)
+        val cands = root.optJSONArray("candidates")
+            ?: throw ApiError(mapError(code, text), code)
+        if (cands.length() == 0) throw ApiError("نبض مردّش بحاجة. جرّب تاني.", code)
+        val cand = cands.getJSONObject(0)
+        val content = cand.optJSONObject("content") ?: throw ApiError("نبض مردّش بحاجة. جرّب تاني.", code)
+        val out = StringBuilder()
+        val ps = content.optJSONArray("parts") ?: JSONArray()
+        for (i in 0 until ps.length()) {
+            val t = ps.getJSONObject(i).optString("text", "")
+            if (t.isNotEmpty()) out.append(t)
+        }
+        val clean = sanitize(out.toString())
+        if (clean.isEmpty()) {
+            val reason = cand.optString("finishReason", "")
+            if (reason == "SAFETY") throw ApiError("مش قادر أرد على الكلام ده.", code)
+            throw ApiError("نبض مردّش بحاجة. جرّب تاني.", code)
+        }
+        return clean
+    }
+
+    /** Strips markdown, emoji and stray artefacts so the reply reads well out loud. */
+    fun sanitize(raw: String): String {
+        var s = raw
+        s = s.replace(Regex("```[\\s\\S]*?```"), " ")
+        s = s.replace("&amp;", " و ")
+        s = s.replace(Regex("[\\p{So}\\p{Sk}\\p{Cs}\\uFE0F\\u200D]"), "")
+        s = s.replace(Regex("[*_#`>]+"), "")
+        s = s.replace(Regex("\\s+"), " ")
+        return s.trim()
+    }
+
+    private fun mapError(code: Int, body: String): String {
+        val b = body.lowercase()
+        return when {
+            code == 0 -> "مفيش اتصال بالإنترنت. اتأكد من الشبكة."
+            code == 400 && (b.contains("api key not valid") || b.contains("api_key_invalid") || b.contains("invalid argument")) ->
+                "المفتاح مش مقبول. محتاج مفتاح Gemini صحيح."
+            code == 403 -> "المفتاح مش مسموح له بالخدمة دي."
+            code == 404 -> "الموديل مش متاح للمفتاح ده."
+            code == 429 -> "الحد المسموح خلص مؤقتًا. استنى دقيقة وجرّب تاني."
+            code == 503 -> "خدمة Gemini عليها ضغط دلوقتي. جرّب تاني بعد شوية."
+            code >= 500 -> "خدمة Gemini مش متاحة دلوقتي. جرّب تاني."
+            else -> "حصلت مشكلة من Gemini (كود $code)."
+        }
+    }
+
+    // ---- http ------------------------------------------------------------
+
+    private fun get(url: String, key: String): Pair<Int, String> = request(url, key, null)
+
+    private fun post(url: String, key: String, body: String): Pair<Int, String> =
+        request(url, key, body)
+
+    private fun request(url: String, key: String, body: String?): Pair<Int, String> {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as HttpURLConnection)
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 60_000
+            conn.requestMethod = if (body == null) "GET" else "POST"
+            conn.setRequestProperty("x-goog-api-key", key)
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.let {
+                BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
+            } ?: ""
+            return code to text
+        } catch (e: IOException) {
+            return 0 to (e.message ?: "network")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+}

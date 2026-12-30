@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug only: drives the real splash and the real orb at pinned instants so the
+             instrumented tests can photograph each stage of the motion. -->
+        <activity
+            android:name=".Harness"
+            android:exported="true"
+            android:theme="@style/Theme.Nabd" />
+    </application>
+</manifest>
