@@ -666,6 +666,9 @@ fun HomeTab(
     }
     var showLog by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
+    // A Box only so the four agent surfaces can be drawn over this screen while they are being
+    // photographed; with the demo off it is a plain wrapper and changes nothing.
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
@@ -792,6 +795,8 @@ fun HomeTab(
         ChipRow(onCommand)
         PrivacyCard { showPrivacy = true }
         Spacer(Modifier.height(DOCK_CLEARANCE))
+    }
+    if (BuildConfig.DEBUG && AgentDemo.on) AgentDemoStage()
     }
     if (showLog) LogSheet(onClose = { showLog = false })
     if (showPrivacy) PrivacySheet(onClose = { showPrivacy = false })
