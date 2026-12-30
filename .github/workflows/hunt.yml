@@ -1,0 +1,102 @@
+name: hunt
+
+# A defect hunt, not a build and not a fix. It installs one exact APK on an emulator, drives it
+# with whichever hunt script the dispatch names, and hands back what the app answered, what the
+# orb showed and a screenshot of each. Nothing here publishes, and nothing here touches main.
+#
+# One workflow for every hunter. The scripts live in tools/ and are picked by name, so a hunter
+# adds a script instead of a workflow: two copies of this file drift, and only one of them can be
+# the one that runs. tools/hunt.sh is the line the emulator is given, because the runner feeds
+# that value to sh a line at a time and anything longer breaks.
+
+on:
+  push:
+    branches: ['hunt/**']
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'Which hunt to run: a path under tools/ (tools/hunt-commands.py, tools/hunt-shots.sh, ...)'
+        required: true
+        default: 'tools/hunt-commands.py'
+      script_args:
+        description: 'Arguments for that script, if it takes any (most hunts take none)'
+        required: false
+        default: ''
+      run_id:
+        description: 'Run id whose "apks" artifact to hunt through (empty = newest build of main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: hunt-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: The named hunt exists
+        env:
+          HUNT_SCRIPT: ${{ inputs.script }}
+        run: |
+          set -eu
+          script="${HUNT_SCRIPT:-tools/hunt-commands.py}"
+          case "$script" in
+            tools/*) ;;
+            *) echo "the hunt must be a path under tools/, got: $script"; exit 1 ;;
+          esac
+          test -f "$script" || { echo "no such hunt script: $script"; ls tools/; exit 1; }
+          echo "hunting with $script"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: false
+
+      - name: The APKs under the hunt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: bash tools/fetch-apks.sh
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the named hunt on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          HUNT_SCRIPT: ${{ inputs.script }}
+          HUNT_ARGS: ${{ inputs.script_args }}
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
+          script: bash tools/hunt.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hunt-shots
+          path: |
+            hunt-shots/
+            shots/
+          if-no-files-found: warn
