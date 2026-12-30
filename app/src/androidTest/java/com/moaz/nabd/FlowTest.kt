@@ -33,24 +33,27 @@ class FlowTest {
         Thread.sleep(800)
     }
 
-    /** Types into the pill and sends: the keyboard's Send action first, the button as a fallback. */
+    /**
+     * Types into the pill and sends. The keyboard covers the send button, so it is dismissed
+     * with ESC first; the whole gesture is retried because a Compose text field can swallow
+     * the very first setText while it is still taking focus.
+     */
     private fun type(text: String) {
         val field = dev.wait(Until.findObject(By.desc("cmd-input")), 8000)
         assertNotNull("command pill missing", field)
         field.click()
-        Thread.sleep(400)
+        Thread.sleep(500)
         for (attempt in 0 until 4) {
             dev.findObject(By.desc("cmd-input"))?.text = text
-            Thread.sleep(500)
-            if (attempt % 2 == 0) {
-                dev.pressEnter()
-            } else {
-                dev.findObject(By.desc("cmd-send"))?.click()
-            }
+            Thread.sleep(600)
+            dev.executeShellCommand("input keyevent 111")
+            Thread.sleep(350)
+            dev.findObject(By.desc("cmd-send"))?.click()
             for (i in 0 until 15) {
                 if (dev.findObject(By.descStartsWith("result:")) != null) return
                 Thread.sleep(400)
             }
+            shot("fail_attempt_${attempt}_${text.take(6)}.png")
         }
     }
 
