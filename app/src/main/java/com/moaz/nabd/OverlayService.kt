@@ -154,6 +154,7 @@ class OverlayService : Service() {
         runCatching { speaker.shutdown() }
         runCatching { orb?.parent?.let { parent -> wm?.removeView(parent as View) } }
         orb = null
+        OrbPos.clear()
         say = null
         scope.cancel()
         super.onDestroy()
@@ -162,6 +163,13 @@ class OverlayService : Service() {
     // ---- the window ---------------------------------------------------------
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    /** Tells the cursor where the orb's centre is, so it returns into it at the end. */
+    private fun publishOrb() {
+        val lp = params ?: return
+        val size = dp(124)
+        OrbPos.set(lp.x + size / 2f, lp.y + size / 2f, size / 2f)
+    }
 
     private fun showOrb() {
         val manager = getSystemService(WindowManager::class.java) ?: return
@@ -198,6 +206,7 @@ class OverlayService : Service() {
             lp.x += dx.toInt()
             lp.y += dy.toInt()
             runCatching { manager.updateViewLayout(row, lp) }
+            publishOrb()
         }
         view.contentDescription = "overlay-orb:" + orbState.name
         row.addView(view, LinearLayout.LayoutParams(size, size))
@@ -225,6 +234,8 @@ class OverlayService : Service() {
         orb = view
         say = bubble
         runCatching { manager.addView(row, lp) }
+        // Where the orb is, so the cursor can come back inside it.
+        publishOrb()
     }
 
     /** The answer, in words, beside the orb; it fades a few seconds after it appears. */

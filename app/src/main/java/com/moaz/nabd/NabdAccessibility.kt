@@ -133,12 +133,15 @@ class NabdAccessibility : AccessibilityService() {
     fun tapByText(text: String, onResult: (Boolean, String) -> Unit) {
         val node = findNode(text)
         if (node == null) {
+            val dm = resources.displayMetrics
+            showMiss(dm.widthPixels / 2f, dm.heightPixels / 2f)
             onResult(false, "مش لاقي حاجة اسمها $text على الشاشة")
             return
         }
         val r = Rect()
         node.getBoundsInScreen(r)
-        tapPoint(r.centerX().toFloat(), r.centerY().toFloat()) { ok ->
+        // The ring closes to the size of the thing it is about to press, never over the text.
+        moveCursor(r.centerX().toFloat(), r.centerY().toFloat(), r.height().toFloat(), CursorView.Kind.TAP, null) { ok ->
             if (ok) onResult(true, "دوست على " + (node.text?.toString() ?: node.contentDescription?.toString() ?: text))
             else {
                 val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
@@ -149,7 +152,7 @@ class NabdAccessibility : AccessibilityService() {
 
     /** One tap at an exact point, after the cursor has visibly arrived there. */
     fun tapPoint(x: Float, y: Float, onDone: (Boolean) -> Unit) {
-        moveCursor(x, y) {
+        moveCursor(x, y, 0f, CursorView.Kind.TAP, null) {
             val path = Path().apply { moveTo(x, y) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
@@ -168,6 +171,14 @@ class NabdAccessibility : AccessibilityService() {
     fun scrollPage(down: Boolean, onResult: (Boolean, String) -> Unit) {
         val root = runCatching { rootInActiveWindow }.getOrNull()
         val target = firstScrollable(root, 0)
+        target?.let { node ->
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            cursor?.runTo(
+                r.centerX().toFloat(), r.centerY().toFloat(), CursorView.Kind.SCROLL,
+                r.height().toFloat(), null, {}, null
+            )
+        }
         val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         val ok = runCatching { target?.performAction(action) }.getOrNull() ?: false
         if (ok) onResult(true, if (down) "نزلت صفحة" else "طلعت صفحة")
@@ -212,83 +223,27 @@ class NabdAccessibility : AccessibilityService() {
 
     private fun hideCursor() {
         val view = cursor ?: return
-        runCatching { getSystemService(WindowManager::class.java)?.removeView(view) }
         cursor = null
+        // The approved stop: a 420ms fade, then the window goes.
+        runCatching { view.fadeOut() }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching { getSystemService(WindowManager::class.java)?.removeView(view) }
+        }, 440)
     }
 
-    private fun moveCursor(x: Float, y: Float, then: () -> Unit) {
+    private fun moveCursor(x: Float, y: Float, height: Float, kind: CursorView.Kind, step: String?, then: () -> Unit) {
         val view = cursor
         if (view == null) {
             then()
             return
         }
-        view.moveTo(x, y, then)
+        view.runTo(x, y, kind, height, step, then)
     }
 
-    /** A small gold ring that glides to the point and pulses once, then hands over to the tap. */
-    class CursorView(ctx: Context) : View(ctx) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-            color = Color.parseColor("#E5C27A")
-        }
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.parseColor("#33F3DCA4")
-        }
-        private var x = -100f
-        private var y = -100f
-        private var radius = 0f
-
-        fun moveTo(tx: Float, ty: Float, then: () -> Unit) {
-            if (x < 0f) {
-                x = tx
-                y = ty
-            }
-            val fromX = x
-            val fromY = y
-            val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 320
-                interpolator = DecelerateInterpolator()
-                addUpdateListener {
-                    val t = it.animatedValue as Float
-                    x = fromX + (tx - fromX) * t
-                    y = fromY + (ty - fromY) * t
-                    invalidate()
-                }
-            }
-            radius = 0f
-            postInvalidateOnAnimation()
-            anim.addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    // one visible pulse on the target, then the tap
-                    val pulse = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                        duration = 160
-                        addUpdateListener {
-                            val t = it.animatedValue as Float
-                            radius = 18f * (1f - t) + 6f
-                            invalidate()
-                        }
-                    }
-                    pulse.addListener(object : android.animation.AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: android.animation.Animator) {
-                            then()
-                            radius = 0f
-                            postInvalidateOnAnimation()
-                        }
-                    })
-                    pulse.start()
-                }
-            })
-            anim.start()
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            if (x < 0f) return
-            if (radius > 0f) canvas.drawCircle(x, y, radius, fill)
-            canvas.drawCircle(x, y, 14f, paint)
-            canvas.drawCircle(x, y, 3f, paint)
-        }
+    /** «الهدف مش موجود»: the cursor shows its question mark where the thing should have been. */
+    private fun showMiss(x: Float, y: Float) {
+        val view = cursor ?: return
+        view.runTo(x, y, CursorView.Kind.MISS, 0f, null, {}, null)
     }
 
     companion object {
