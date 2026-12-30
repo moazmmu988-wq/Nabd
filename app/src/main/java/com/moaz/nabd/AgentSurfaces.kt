@@ -610,8 +610,12 @@ fun rememberInkDemo(player: InkPlayer, target: InkPoint?): () -> Unit {
  * [AgentDemo.on] so it never reaches a build he uses.
  */
 object AgentDemo {
-    /** Flipped off once the frames are taken. */
-    const val on = true
+    /**
+     * Off. It was on for one build so the four could be photographed over the home screen; the
+     * flag stays here, off, because a debug stage that draws over the app is exactly the kind of
+     * thing that reaches a build he uses if nobody is looking.
+     */
+    const val on = false
 }
 
 @Composable
