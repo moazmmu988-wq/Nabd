@@ -844,6 +844,7 @@ class NabdBrain(
         Egyptian.Kind.VOLUME_DOWN -> CommandResult(true, "تم التنفيذ • الصوت", Device.softer(ctx), Gold)
         Egyptian.Kind.MUTE -> CommandResult(true, "تم التنفيذ • الصوت", Device.mute(ctx), Gold)
         Egyptian.Kind.MUSIC -> CommandResult(true, "تم التنفيذ • الموسيقى", Device.media(ctx, step.target), Gold)
+        Egyptian.Kind.PREFERENCE -> rememberPreference(step.target.ifBlank { step.original })
         Egyptian.Kind.COPY -> copyToClipboard(step.original)
         Egyptian.Kind.PASTE -> pasteFromClipboard()
         Egyptian.Kind.HOME -> onScreen("الرئيسية") { NabdAccessibility.homeBlocking() }
@@ -1085,6 +1086,19 @@ class NabdBrain(
         } else {
             CommandResult(false, "لم أفهم الأمر بدقة", "واتساب مش متثبت على الجهاز", Danger)
         }
+    }
+
+    /**
+     * «خلي ردودك قصيرة» و«من دلوقتي الصوت واطي»: said once, kept, and sent to the model with
+     * every call so he never has to say it again.
+     */
+    private fun rememberPreference(text: String): CommandResult {
+        val said = text.replace(Regex("خليك|خلي|من دلوقتي|من دلوقت|دايماً|دايما"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        if (said.isBlank()) return CommandResult(true, "محتاج أعرف", "أفتكر إيه عنك؟", Amber)
+        val key = "pref_" + Apps.squash(said).take(40)
+        Tone.remember(ctx, key, said)
+        return CommandResult(true, "تم التنفيذ • فاكرها", "تمام، هفتكر إنك عايز «$said»", Success)
     }
 
     private fun clockNow(): CommandResult = CommandResult(true, "نَبْض", Gemini.clock(), GoldLight)

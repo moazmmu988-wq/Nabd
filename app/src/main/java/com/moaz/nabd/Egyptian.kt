@@ -19,7 +19,7 @@ object Egyptian {
         DEVICE, APPS, SCREENS,
         SPEND, MY_TASKS, DONE_TASK, REPEAT, CORRECTION, TIME_NOW,
         VOLUME_UP, VOLUME_DOWN, MUTE, MUSIC, FLASHLIGHT,
-        HOME, RECENTS, SHADE, COPY, PASTE,
+        HOME, RECENTS, SHADE, COPY, PASTE, PREFERENCE,
         HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
         UNKNOWN
     }
@@ -297,6 +297,14 @@ object Egyptian {
         if (c.has("اشعارات") || (c.has("جديد") && c.has("فيه", "في", "ايه"))) {
             val clear = c.has("اقفل", "امسح", "شيل", "مسح", "قفل", "امسحي")
             return Step(if (clear) Kind.CLEAR_NOTIFS else Kind.NOTIFS, original = clause)
+        }
+
+        // ---- something about himself that he wants remembered ----
+        if (c.startsWith("خلي", "خليك", "فاكر", "افتكر") && c.n >= 3 &&
+            !c.has(*TIMER_WORDS.toTypedArray()) && !c.has(*REMIND_WORDS.toTypedArray()) &&
+            !c.has(*EXPENSE_WORDS.toTypedArray())
+        ) {
+            return Step(Kind.PREFERENCE, target = clause, original = clause)
         }
 
         // ---- a correction: «لأ مش كده»، «قصدي بكرة» ----
