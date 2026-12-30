@@ -161,7 +161,7 @@ object Egyptian {
     private val CORRECTION_WORDS = setOf("لا", "لأ", "لاء", "قصدي", "قصدت", "غلط", "مش")
     private val LOUDER = setOf("علي", "كبر", "ارفع", "زود")
     private val SOFTER = setOf("وطي", "صغر", "اخفض", "قلل", "نزل", "انزل", "نزلي")
-    private val SILENT = setOf("اكتم", "اسكت", "صامت", "mute")
+    private val SILENT = setOf("اكتم", "اسكت", "صامت", "mute", "اقفل", "اقفلي")
     private val MUSIC_WORDS = setOf("موسيقي", "اغاني", "اغنيه", "اغنية", "الاغاني", "الموسيقي")
     private val LIGHT_WORDS = setOf("كشاف", "الكشاف", "فلاش", "النور", "التورش")
     private val HOME_WORDS = setOf(
@@ -207,6 +207,9 @@ object Egyptian {
     private val BYE = foldedSet("سلام", "باي", "تصبح على خير", "bye", "goodbye")
 
     /** The pieces that only glue a sentence together. */
+    /** Words that belong to talking, never to the name of an app. */
+    private val CHAT_WORDS = setOf("اشوف", "أشوف", "شوف", "بص", "بقي", "بقى", "تاني", "دلوقتي", "كمان")
+
     private val FILLER = setOf(
         "لي", "لى", "لو", "بس", "كده", "كدا", "بقي", "بقى", "يا", "من", "على", "علي",
         "في", "ف", "الى", "الي", "ل", "عن", "مع", "دلوقتي", "الان", "هو", "هي",
@@ -523,6 +526,16 @@ object Egyptian {
             }
             val name = tidy(c.restFrom(from))
             if (name.isBlank()) return Step(Kind.OPEN_APP, original = clause)
+            // «هات الريبو أشوف» is a sentence, not an app name: if the name is long and the
+            // phone does not have an app by that name, this is a question for the model, not a
+            // wrong guess about which app to open.
+            // «هات الريبو أشوف» مش اسم تطبيق: كلمة من كلام الكلام نفسه معناها إن الجملة سؤال،
+            // والموديل يرد عليها أحسن من إن نبض يسأل «تقصد أنهي تطبيق؟».
+            val tooLong = name.split(Regex("\\s+")).size >= 3
+            val chatty = c.f.drop(from).any { it in CHAT_WORDS }
+            if (!knows(name) && (tooLong || chatty)) {
+                return Step(Kind.UNKNOWN, original = clause)
+            }
             return Step(Kind.OPEN_APP, target = name, original = clause)
         }
 
@@ -561,7 +574,7 @@ object Egyptian {
         val device = c.has(*DEVICE_WORDS.toTypedArray()) || c.hasPhrase("واي فاي")
         if (device) {
             val asking = c.has(*ASKING.toTypedArray())
-            if (!asking && SettingsScreens.find(clause) != null) {
+            if (!asking && c.n <= 3 && SettingsScreens.find(clause) != null) {
                 return Step(Kind.OPEN_SCREEN, target = "", extra = tidy(clause), original = clause)
             }
             val what = when {
@@ -574,7 +587,7 @@ object Egyptian {
         }
 
         // ---- «الواي فاي» on its own: he named the screen, not the verb ----
-        if (SettingsScreens.find(clause) != null) {
+        if (c.n <= 3 && SettingsScreens.find(clause) != null) {
             return Step(Kind.OPEN_SCREEN, target = "", extra = tidy(clause), original = clause)
         }
 
