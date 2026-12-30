@@ -410,16 +410,24 @@ class OverlayService : Service() {
     private fun setOrb(state: OrbState) {
         orbState = state
         orb?.setState(state)
-        orb?.contentDescription = "overlay-orb:" + state.name
-        // One place decides what the bubble says, so there is only ever one voice on the screen.
-        val line = when (state) {
-            OrbState.LISTENING -> "سامعك…"
-            OrbState.SUCCESS, OrbState.ERROR, OrbState.SPEAKING -> answer
-            OrbState.IDLE -> if (orb?.muted == true) "مش سامعك دلوقتي، دوس على الدايرة" else null
-            else -> null
+        // One place decides what the bubble says, and it is the orb's own words for its own
+        // state. This used to be a second copy of that table and the copy was missing WAITING,
+        // so the orb asked him to press a place without saying a word. A new state can no
+        // longer come out wordless.
+        val line = when {
+            // The learn prompt is a sentence, not a state name: he has to know what to press.
+            state == OrbState.WAITING && !answer.isNullOrBlank() -> answer
+            else -> state.bubble(answer, orb?.muted == true)
         }
         val keep = state == OrbState.SUCCESS || state == OrbState.ERROR || state == OrbState.SPEAKING
-        if (line.isNullOrBlank()) hideBubbleNow() else showBubble(line, keep)
+        when {
+            !line.isNullOrBlank() -> showBubble(line, keep)
+            // An answer already on screen stays there when the orb settles back to idle, on
+            // purpose: the check mark and the voice reading it out must not be wiped by the
+            // orb going quiet underneath them. The next command clears it, and runCommand does.
+            state == OrbState.IDLE && !answer.isNullOrBlank() -> Unit
+            else -> hideBubbleNow()
+        }
     }
 
     /** Keeps the answer with the orb, so the state can show it without a second call. */
@@ -543,9 +551,11 @@ class OverlayService : Service() {
                 // The recogniser keeps refusing: stop opening the microphone for a while instead
                 // of hammering it, and let him tap the orb when he wants it.
                 misses = 0
-                setOrb(OrbState.IDLE)
+                // Deaf, but still trying to listen: that is LISTENING with the mute on, which
+                // is the state whose words say it cannot hear him.
                 orb?.setMuted(true)
                 answerWith(null)
+                setOrb(OrbState.LISTENING)
                 notify("مش سامعك دلوقتي، دوس على الدايرة")
                 scheduleListen(PAUSE_MS)
                 return
@@ -891,6 +901,10 @@ class OrbView(ctx: Context) : View(ctx) {
     }
 
     override fun onDraw(canvas: android.graphics.Canvas) {
+        // Written from what is being drawn, not from what was asked for: a screenshot proof that
+        // keys off "overlay-orb:" must never see a state the orb is not actually showing.
+        val label = "overlay-orb:" + state.name
+        if (contentDescription != label) contentDescription = label
         val now = System.nanoTime()
         val dt = if (last == 0L) 16f else ((now - last) / 1_000_000f).coerceIn(0f, 200f)
         last = now
