@@ -37,6 +37,10 @@ class OverlayMicTest {
         val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8000)
         assertNotNull("the outside-the-app control is missing", toggle)
         toggle.click()
+        // The floating orb hides while نَبْض's own screen is in front, so it is looked for over
+        // the launcher — which is where he would see it anyway.
+        dev.pressHome()
+        Thread.sleep(1_500)
         assertNotNull(
             "the floating orb never appeared with the microphone open",
             dev.wait(Until.findObject(By.descStartsWith("overlay-orb:")), 15_000)

@@ -76,9 +76,17 @@ class LoopProofTest {
         )
     }
 
+    /**
+     * Brings نَبْض to the front without ever force-stopping it.
+     *
+     * The instrumentation runner lives inside the app's own process, so `am force-stop` kills the
+     * test before its first assertion and Android reports it as "Process crashed" — which is what
+     * happened here: no stack, no FATAL EXCEPTION, and a clean logcat. A plain start with
+     * CLEAR_TASK is enough to get a fresh activity, and it is what the other classes do.
+     */
     private fun startApp() {
-        dev.executeShellCommand("am force-stop com.moaz.nabd")
-        Thread.sleep(700)
+        dev.pressHome()
+        Thread.sleep(500)
         dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
         assertNotNull("the app never came up", dev.wait(Until.findObject(By.descStartsWith("orb")), 25_000))
         Thread.sleep(800)
