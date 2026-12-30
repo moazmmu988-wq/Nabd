@@ -369,6 +369,7 @@ class OverlayService : Service() {
         // The mic stays open through the answer too: what it hears while نَبْض is speaking is
         // ignored, but the moment the answer ends it is already listening again.
         if (stopping) return
+        if (!listenForWakeWord) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             setOrb(OrbState.ERROR)
             notify("التعرف على الكلام مش متاح على الجهاز")
@@ -464,6 +465,7 @@ class OverlayService : Service() {
     private fun backToWaiting(afterMs: Long) {
         watchdog?.let { main.removeCallbacks(it) }
         watchdog = null
+        NabdLog.record(this, "دايرة", "رجعت أسمع")
         phase = Phase.WAKE
         setOrb(OrbState.IDLE)
         notify("قول «يا نبض» أو دوس على الدائرة")

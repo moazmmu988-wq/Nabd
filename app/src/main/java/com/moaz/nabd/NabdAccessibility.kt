@@ -210,6 +210,38 @@ class NabdAccessibility : AccessibilityService() {
 
     // ---- acting ------------------------------------------------------------
 
+    /**
+     * The one way anything on the screen is pressed. The cursor is moved to exactly (x, y), and
+     * the gesture is dispatched at exactly those same numbers: the cursor's position IS the
+     * action's position. There is no fallback to the middle of the screen — an element without
+     * usable bounds is an error that gets logged and reported.
+     */
+    private fun actAt(
+        x: Float,
+        y: Float,
+        height: Float,
+        kind: CursorView.Kind,
+        step: String?,
+        label: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (x <= 0f || y <= 0f) {
+            NabdLog.record(this, "لمسة", "«$label» ملوش مكان على الشاشة ($x,$y)")
+            onResult(false, "«$label» ملوش مكان على الشاشة، مش هدوس في مكان مش بتاعه")
+            return
+        }
+        moveCursor(x, y, height, kind, step) {
+            dispatchTap(x, y) { ok ->
+                NabdLog.record(this, "لمسة", "«$label» عند ${x.toInt()},${y.toInt()} → ${if (ok) "تمت" else "فشلت"}")
+                onResult(
+                    ok,
+                    if (ok) "دوست على «$label»$cursorHint()"
+                    else "المؤشر وصل لـ«$label» بس النظام رفض الدوس هناك"
+                )
+            }
+        }
+    }
+
     /** Move the cursor to the spot, then tap it. One step, on its own. */
     fun tapByText(text: String, onResult: (Boolean, String) -> Unit) = lookFor(text, 0, onResult)
 
@@ -227,13 +259,18 @@ class NabdAccessibility : AccessibilityService() {
                 // only then does the search carry on. Nothing jumps.
                 val sr = Rect()
                 scroller.getBoundsInScreen(sr)
-                moveCursor(
-                    sr.centerX().toFloat(), sr.centerY().toFloat(), sr.height().toFloat(),
-                    CursorView.Kind.SCROLL, stepNumber(pages)
-                ) {
+                if (sr.width() <= 0 || sr.height() <= 0) {
+                    miss(text, pages, onResult)
+                    return
+                }
+                val sx = sr.centerX().toFloat()
+                val sy = sr.centerY().toFloat()
+                moveCursor(sx, sy, sr.height().toFloat(), CursorView.Kind.SCROLL, stepNumber(pages)) {
+                    // The drag starts exactly where the cursor is standing.
                     val moved = runCatching {
                         scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
                     }.getOrDefault(false)
+                    NabdLog.record(this, "تمرير", "من ${sx.toInt()},${sy.toInt()} → ${if (moved) "اتحركت" else "ماتحركتش"}")
                     main.postDelayed({
                         runCatching {
                             if (moved) lookFor(text, pages + 1, onResult)
@@ -248,16 +285,22 @@ class NabdAccessibility : AccessibilityService() {
         }
         val r = Rect()
         node.getBoundsInScreen(r)
-        // The ring closes to the size of the thing it is about to press, never over the text.
-        val cx = r.centerX().toFloat()
-        val cy = r.centerY().toFloat()
-        moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TAP, stepNumber(pages)) {
-            dispatchTap(cx, cy) { ok ->
-                if (ok) onResult(true, "دوست على " + (node.text?.toString() ?: node.contentDescription?.toString() ?: text) + cursorHint())
-                else {
-                    val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
-                    onResult(clicked, if (clicked) "دوست على $text" else "مقدرتش أدوس على $text")
-                }
+        if (r.width() <= 0 || r.height() <= 0) {
+            NabdLog.record(this, "لمسة", "«$text» ملوش حدود على الشاشة")
+            onResult(false, "«$text» ملوش مكان واضح على الشاشة، مش هدوس في مكان مش بتاعه")
+            return
+        }
+        val name = node.text?.toString() ?: node.contentDescription?.toString() ?: text
+        actAt(
+            r.centerX().toFloat(), r.centerY().toFloat(), r.height().toFloat(),
+            CursorView.Kind.TAP, stepNumber(pages), name
+        ) { ok, msg ->
+            if (ok) onResult(true, msg)
+            else {
+                // The gesture was refused: the element itself may still accept a click.
+                val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                NabdLog.record(this, "لمسة", "«$name» بالضغط المباشر → ${if (clicked) "تمت" else "فشلت"}")
+                onResult(clicked, if (clicked) "دوست على «$name»" else msg)
             }
         }
     }
@@ -268,8 +311,8 @@ class NabdAccessibility : AccessibilityService() {
 
     /** «الهدف مش موجود»: the cursor shows its question mark where the thing should have been. */
     private fun miss(text: String, pages: Int, onResult: (Boolean, String) -> Unit) {
-        val dm = resources.displayMetrics
-        showMiss(dm.widthPixels / 2f, dm.heightPixels / 2f)
+        // No centre-of-screen cursor: if it did not find the thing, it does not pretend to aim.
+        NabdLog.record(this, "بحث", "مش لاقي «$text» بعد $pages صفحة")
         onResult(
             false,
             (if (pages > 0) "مش لاقي «$text» بعد ما نزلت $pages صفحة"
@@ -279,7 +322,7 @@ class NabdAccessibility : AccessibilityService() {
 
     /** One tap at an exact point, after the cursor has visibly arrived there. */
     fun tapPoint(x: Float, y: Float, onDone: (Boolean) -> Unit) {
-        moveCursor(x, y, 0f, CursorView.Kind.TAP, null) { dispatchTap(x, y, onDone) }
+        actAt(x, y, 0f, CursorView.Kind.TAP, null, "المكان") { ok, _ -> onDone(ok) }
     }
 
     /** The gesture itself: one short press at the point the cursor is standing on. */
