@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,9 +74,14 @@ fun SplashOverlay(
     val fade by animateFloatAsState(
         targetValue = if (finishing) 0f else 1f,
         animationSpec = tween(500),
-        label = "splashFade",
-        finishedListener = { if (finishing) onFinished() }
+        label = "splashFade"
     )
+    LaunchedEffect(finishing) {
+        if (finishing) {
+            delay(520)
+            onFinished()
+        }
+    }
     val wordAlpha by animateFloatAsState(
         targetValue = if (showWord) 1f else 0f,
         animationSpec = tween(700),
@@ -114,19 +121,17 @@ fun SplashOverlay(
             .graphicsLayer { alpha = fade }
             .semantics { contentDescription = "splash-stage" }
     ) {
-        if (asset != null) {
-            AssetAnimation(asset, Modifier.fillMaxSize())
-        } else {
-            Canvas(Modifier.fillMaxSize()) { drawSplash(t, size.width, size.height) }
-        }
         Column(
             Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            if (asset == null) {
-                Box(Modifier.size(256.dp))
+            if (asset != null) {
+                AssetAnimation(asset, Modifier.size(256.dp))
+            } else {
+                Canvas(Modifier.size(256.dp)) { drawSplash(t, size.width, size.height) }
             }
+            Spacer(Modifier.height(6.dp))
             if (!showWord) return@Column
             Text(
                 "نَبْض",
@@ -152,7 +157,7 @@ fun DrawScope.drawSplash(tMs: Long, w: Float, h: Float) {
     val p = (tMs.toFloat() / SPLASH_MS).coerceIn(0f, 1f)
     val cx = w / 2f
     val cy = h / 2f
-    val r = 135f * (minOf(w, h) / 520f) * 1.6f
+    val r = 135f * (minOf(w, h) / 520f)
     val sweep = ((p - 0.05f) / 0.55f).coerceIn(0f, 1f) * 2f * PI.toFloat()
     val coreA = ((p - 0.18f) / 0.35f).coerceIn(0f, 1f)
     val waveA = ((p - 0.36f) / 0.35f).coerceIn(0f, 1f)
