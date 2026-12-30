@@ -342,7 +342,7 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
                     ),
                     center = c
                 ),
-                radius = r,
+                radius = r - 0.9f * k,
                 center = c,
                 style = Stroke(width = 1.8f * k)
             )
@@ -402,7 +402,7 @@ private fun DrawScope.drawRibbons(f: OrbFrame, c: Offset, r: Float, k: Float, an
                 end = Offset(px(100f, c, r), py(80f, c, r))
             )
             // The preview blurs these by 0.9px: a wider, fainter pass underneath does the same.
-            drawPath(path, brush, alpha = 0.22f, style = Stroke(width = w * 2.4f, cap = StrokeCap.Round))
+            drawPath(path, brush, alpha = 0.18f, style = Stroke(width = w * 1.6f, cap = StrokeCap.Round))
             drawPath(path, brush, alpha = 1f, style = Stroke(width = w, cap = StrokeCap.Round))
         }
     }
@@ -451,44 +451,51 @@ private fun DrawScope.drawArcComet(f: OrbFrame, c: Offset, r: Float, k: Float) {
     )
 }
 
-/** The small mark in the middle: dots, a mic, a wave, a tick, a bang. */
+/**
+ * The mark inside the glass, drawn from the preview's own icon paths (24x24, 42% of the orb,
+ * 2.1 stroke). Nothing here is approximated: the mic, the wave, the tick and the bang are the
+ * reference's own coordinates.
+ */
 private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
-    val s = 0.42f * 2f * r
-    val w = 2.1f * k
+    val box = 0.42f * 2f * r
+    val unit = box / 24f
+    val w = 2.1f * unit
     val color = Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.92f)
-    val dot = 4.5f * k
+    fun i(v: Float) = c.x + (v - 12f) * unit
+    fun j(v: Float) = c.y + (v - 12f) * unit
+
     when (f.state) {
-        OrbState.IDLE -> {
-            val gap = dot + 3.5f * k
-            val alphas = floatArrayOf(0.85f, 1f, 0.6f)
-            for (i in -1..1) {
+        OrbState.IDLE, OrbState.THINKING -> {
+            // Three dots; while it thinks they rise and fade in turn, 1.05s apart by .18s.
+            val dotR = 4.5f / 70f * 2f * r / 2f
+            val gap = 3.5f / 70f * 2f * r + dotR * 2f
+            val base = floatArrayOf(0.85f, 1f, 0.6f)
+            for (idx in 0 until 3) {
+                val off = idx - 1
+                var a = base[idx]
+                var dy = 0f
+                if (f.state == OrbState.THINKING) {
+                    val phase = ((f.clock / 1050f) - idx * 0.18f) % 1f
+                    val p = if (phase < 0f) phase + 1f else phase
+                    // 0% and 100% dim and low, 45% bright and lifted by 2px.
+                    val lift = if (p < 0.45f) p / 0.45f else 1f - (p - 0.45f) / 0.55f
+                    a = 0.25f + 0.75f * lift
+                    dy = -(2f / 70f * 2f * r) * lift
+                }
                 drawCircle(
-                    color = color.copy(alpha = alphas[i + 1]),
-                    radius = dot / 2f,
-                    center = Offset(c.x + i * gap, c.y)
-                )
-            }
-        }
-        OrbState.THINKING -> {
-            val gap = dot + 3.5f * k
-            val alphas = floatArrayOf(0.85f, 1f, 0.6f)
-            for (i in -1..1) {
-                val phase = ((f.clock / 1050f) - i * 0.18f)
-                val pulse = 0.25f + 0.75f * ((sin(phase * 2f * PI.toFloat()) + 1f) / 2f)
-                drawCircle(
-                    color = color.copy(alpha = alphas[i + 1] * pulse),
-                    radius = dot / 2f,
-                    center = Offset(c.x + i * gap, c.y)
+                    color = color.copy(alpha = a),
+                    radius = dotR,
+                    center = Offset(c.x + off * gap, c.y + dy)
                 )
             }
         }
         OrbState.LISTENING -> {
-            val hw = s * 0.11f
-            val hh = s * 0.22f
+            // The mic: capsule, cradle, stand.
+            val hw = 3.4f * unit
             drawRoundRect(
                 color = color,
-                topLeft = Offset(c.x - hw, c.y - s * 0.30f),
-                size = Size(hw * 2f, hh * 2f),
+                topLeft = Offset(i(8.6f), j(3.2f)),
+                size = Size(hw * 2f, 10f * unit),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(hw, hw),
                 style = Stroke(width = w)
             )
@@ -497,58 +504,55 @@ private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
                 startAngle = 0f,
                 sweepAngle = 180f,
                 useCenter = false,
-                topLeft = Offset(c.x - s * 0.22f, c.y - s * 0.02f),
-                size = Size(s * 0.44f, s * 0.44f),
+                topLeft = Offset(i(12f) - 6.4f * unit, j(11.4f) - 6.4f * unit),
+                size = Size(12.8f * unit, 12.8f * unit),
                 style = Stroke(width = w, cap = StrokeCap.Round)
             )
             drawLine(
                 color = color,
-                start = Offset(c.x, c.y + s * 0.20f),
-                end = Offset(c.x, c.y + s * 0.34f),
+                start = Offset(i(12f), j(17.8f)),
+                end = Offset(i(12f), j(20.8f)),
                 strokeWidth = w,
                 cap = StrokeCap.Round
             )
         }
         OrbState.SPEAKING -> {
-            for (i in 0 until 4) {
-                val half = s * (0.10f + i * 0.075f)
-                val dx = s * (0.10f + i * 0.10f)
-                drawArc(
-                    color = color.copy(alpha = 1f - i * 0.18f),
-                    startAngle = -50f,
-                    sweepAngle = 100f,
-                    useCenter = false,
-                    topLeft = Offset(c.x - dx - half, c.y - half),
-                    size = Size(half * 2f, half * 2f),
-                    style = Stroke(width = w, cap = StrokeCap.Round)
-                )
-                drawArc(
-                    color = color.copy(alpha = 1f - i * 0.18f),
-                    startAngle = 130f,
-                    sweepAngle = 100f,
-                    useCenter = false,
-                    topLeft = Offset(c.x + dx - half, c.y - half),
-                    size = Size(half * 2f, half * 2f),
-                    style = Stroke(width = w, cap = StrokeCap.Round)
+            // Five bars of a voice, the tallest in the middle.
+            val bars = floatArrayOf(4f, 8f, 12f, 16f, 20f)
+            val tops = floatArrayOf(10.5f, 7.5f, 4.5f, 8.5f, 11f)
+            val ends = floatArrayOf(13.5f, 16.5f, 19.5f, 15.5f, 13f)
+            for (b in bars.indices) {
+                drawLine(
+                    color = color,
+                    start = Offset(i(bars[b]), j(tops[b])),
+                    end = Offset(i(bars[b]), j(ends[b])),
+                    strokeWidth = w,
+                    cap = StrokeCap.Round
                 )
             }
         }
         OrbState.SUCCESS -> {
             val path = Path()
-            path.moveTo(c.x - s * 0.20f, c.y)
-            path.lineTo(c.x - s * 0.04f, c.y + s * 0.16f)
-            path.lineTo(c.x + s * 0.22f, c.y - s * 0.18f)
+            path.moveTo(i(5f), j(12.8f))
+            path.lineTo(i(9.6f), j(17.2f))
+            path.lineTo(i(19f), j(6.8f))
             drawPath(path, color, style = Stroke(width = w, cap = StrokeCap.Round))
         }
         OrbState.ERROR -> {
             drawLine(
                 color = color,
-                start = Offset(c.x, c.y - s * 0.22f),
-                end = Offset(c.x, c.y + s * 0.06f),
+                start = Offset(i(12f), j(4.4f)),
+                end = Offset(i(12f), j(13.6f)),
                 strokeWidth = w,
                 cap = StrokeCap.Round
             )
-            drawCircle(color = color, radius = w * 0.9f, center = Offset(c.x, c.y + s * 0.20f))
+            drawLine(
+                color = color,
+                start = Offset(i(12f), j(18.4f)),
+                end = Offset(i(12f), j(19f)),
+                strokeWidth = w,
+                cap = StrokeCap.Round
+            )
         }
     }
 }
