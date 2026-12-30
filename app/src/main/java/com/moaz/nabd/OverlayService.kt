@@ -72,6 +72,8 @@ class OverlayService : Service() {
         const val ACTION_STOP = "com.moaz.nabd.OVERLAY_STOP"
 
         /** The gap between two listening sessions, and the ceiling the backoff may reach. */
+        /** How long a queued command waits for the voice before it runs anyway. */
+        private const val BURST_MAX_WAIT_MS = 5_000L
         private const val GAP_MS = 700L
         private const val MAX_GAP_MS = 8_000L
         private const val PAUSE_AFTER = 8
@@ -151,6 +153,10 @@ class OverlayService : Service() {
     // and opened the microphone again - twenty restarts is twenty opens in an instant, with the
     // gate working perfectly the whole time.
     private var armSeq = 0
+
+    /** Commands he said while a turn was running, in the order he said them. */
+    private val burst = CommandQueue()
+    private var drainTask: Runnable? = null
     private var workToken = 0
     private var watchdog: Runnable? = null
     private var misses = 0
@@ -215,6 +221,9 @@ class OverlayService : Service() {
         orbRow = null
         cursorView = null
         orb = null
+        burst.clear()
+        drainTask?.let { main.removeCallbacks(it) }
+        drainTask = null
         dropCursor()
         OrbPos.clear()
         say = null
@@ -636,6 +645,13 @@ class OverlayService : Service() {
     private fun scheduleListen(afterMs: Long) {
         if (stopping) return
         if (mic.gaveUp) return
+        if (phase == Phase.WORK) {
+            // A turn is running: the microphone is not re-armed until it ends, because every
+            // session opened now hears nothing but نَبْض's own answer and comes back as an
+            // error - which is how a burst of commands used to end with a deaf orb.
+            // returnToListening always schedules the next session, so nothing is lost.
+            return
+        }
         pending?.let { main.removeCallbacks(it) }
         val wait = mic.waitBefore(afterMs, SystemClock.elapsedRealtime())
         if (wait > afterMs) {
@@ -809,11 +825,43 @@ class OverlayService : Service() {
      * outcome - he says something, nothing happens, and nothing tells him why - so it says so,
      * in the bubble and in the log, and the turn he is already waiting for finishes.
      */
-    private fun sayBusy(heard: String) {
-        val busyLine = "لسه بخلص اللي قبله، استنى ثانية"
-        answerWith(busyLine)
-        showBubble(busyLine, keep = true)
-        NabdLog.record(this, "دايرة", "أمر جه وأنا بشتغل: $heard")
+    private fun queueCommand(heard: String) {
+        val waiting = burst.offer(heard)
+        if (waiting == 0) return
+        val line =
+            if (waiting == 1) "سامعك، هستنى لما أخلص اللي قبله وأعمل ده"
+            else "سامعك، عندي $waiting أوامر في السطر وهعملهم ورا بعض"
+        answerWith(line)
+        showBubble(line, keep = true)
+        NabdLog.record(this, "دايرة", "أمر في السطر: $heard (في السطر: $waiting)")
+    }
+
+    /**
+     * Runs what he said during the turn that just finished, one at a time, as soon as the voice
+     * is done with the answer before it. Capped wait: a voice that never reports finishing must
+     * not hold his commands hostage.
+     */
+    private fun drainBurst() {
+        drainTask?.let { main.removeCallbacks(it) }
+        drainTask = null
+        if (burst.isEmpty()) return
+        var waited = 0L
+        val tick = object : Runnable {
+            override fun run() {
+                if (stopping) return
+                if (burst.isEmpty()) return
+                if (speaker.busy() && waited < BURST_MAX_WAIT_MS) {
+                    waited += 250L
+                    main.postDelayed(this, 250L)
+                    return
+                }
+                val next = burst.next() ?: return
+                NabdLog.record(this@OverlayService, "دايرة", "بنفّذ اللي في السطر: $next")
+                runCommand(next)
+            }
+        }
+        drainTask = tick
+        main.postDelayed(tick, 250L)
     }
 
     private fun wakeUp() {
@@ -821,7 +869,11 @@ class OverlayService : Service() {
         // it is allowed to open immediately rather than wait out the floor.
         mic.onDeliberate()
         if (phase == Phase.WORK) {
-            sayBusy("يا نبض")
+            // A bare wake word is not a command: it does not go in the queue, it just says it
+            // heard him and that it is still busy.
+            val line = "ثانية، لسه بنفّذ اللي قبله"
+            answerWith(line)
+            showBubble(line, keep = true)
             return
         }
         // A new command always wins: whatever is being said stops, the mic opens.
@@ -859,11 +911,15 @@ class OverlayService : Service() {
         }
         notify("قول «يا نبض» أو دوس على الدائرة")
         scheduleListen(afterMs)
+        // Whatever he said while this turn was running runs now, in order.
+        drainBurst()
     }
 
     private fun runCommand(text: String) {
         if (phase == Phase.WORK) {
-            sayBusy(text)
+            // He talks in bursts. The command is kept and answered after the one in front of it,
+            // never dropped in silence.
+            queueCommand(text)
             return
         }
         hideBubbleNow()
