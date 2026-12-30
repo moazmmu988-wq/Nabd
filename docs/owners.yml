@@ -174,11 +174,15 @@ files:
   app/src/main/AndroidManifest.xml: "Every permission, service and receiver the app declares, including READ_CONTACTS and CALL_PHONE for calling by name, and the disclosure text Android shows for the accessibility service."
   app/src/debug/AndroidManifest.xml: "Debug-only declarations: the harness activity and the receiver that feeds recognised text into the overlay when the emulator has no microphone."
   app/src/debug/java/com/moaz/nabd/DebugBridge.kt: "Debug only. Feeds recognised text into the same handler a real recognition result would use, so the overlay can be tested on an emulator."
-  app/src/debug/java/com/moaz/nabd/Harness.kt: "Debug only. The real screens and the real orb, pinned to an exact instant and state so the instrumented tests can photograph every stage."
+  app/src/debug/java/com/moaz/nabd/Harness.kt: "Debug only. The real screens and the real orb, pinned to an exact instant and state so the instrumented tests can photograph every stage; it can also draw the orb alone, muted or awake, and seed a few real rows so a screen that would photograph as empty has something on it."
 
   # --- tests
   app/src/test/java/com/moaz/nabd/UnitTest.kt: "Unit tests for the WAV header, reply sanitising and model choice."
   app/src/test/java/com/moaz/nabd/WakeWordTest.kt: "Unit tests for wake-word folding and matching."
+  app/src/test/java/com/moaz/nabd/EgyptianTest.kt: "The sentences he says, read the way the app has to read them: half sentences that must become a question, one sentence with three steps in his order, the money he says out loud, a correction, and the «الإعدادات» that must never become a timer."
+  app/src/test/java/com/moaz/nabd/EgyptianGapsTest.kt: "The sentences it gets wrong today, pinned by name. Passes while the list is exactly right; goes red the moment one of them starts working, so the fix is written down instead of remembered."
+  app/src/test/java/com/moaz/nabd/OrbHonestyTest.kt: "The orb never shows a state it is not in: the bubble only says what the orb is doing, no answer from the command before survives into the next one, and a closed microphone says it cannot hear."
+  app/src/test/java/com/moaz/nabd/OrbMotionTest.kt: "The drawing by its numbers: gold while it can hear and grey when the microphone is closed, no rings leave a deaf orb, a tick draws itself in instead of being a screenshot, and a frozen frame is the frame it claims to be."
   app/src/androidTest/assets/voice_test.wav: "A short spoken sample the instrumented voice tests send to Gemini."
   app/src/androidTest/java/com/moaz/nabd/OrbTest.kt: "Photographs the orb at pinned instants and checks the motion against the spec."
   app/src/androidTest/java/com/moaz/nabd/SplashTest.kt: "Photographs the splash at pinned instants and checks the opening sequence."
