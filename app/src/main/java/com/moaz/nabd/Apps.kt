@@ -48,7 +48,8 @@ object Apps {
     fun forget() { cached = null }
 
     /** The Arabic names he uses, mapped to packages. */
-    private val ALIASES = mapOf(
+    /** The Arabic names he uses, and the package each one means. Visible for the tests. */
+    internal val ALIASES = mapOf(
         "واتساب" to "com.whatsapp", "واتس" to "com.whatsapp", "whatsapp" to "com.whatsapp",
         "يوتيوب" to "com.google.android.youtube", "youtube" to "com.google.android.youtube",
         "انستجرام" to "com.instagram.android", "انستا" to "com.instagram.android",
@@ -99,10 +100,14 @@ object Apps {
      * table, so the phone's own build wins and this is only the second chance - never a second
      * key in the map above, which would silently replace the first.
      */
-    private val MORE = listOf(
+    internal val MORE = listOf(
         "الكاميرا" to "com.google.android.GoogleCamera",
         "الكاميره" to "com.google.android.GoogleCamera",
         "الكاميرا" to "com.android.camera2",
+        "الصور" to "com.google.android.apps.photos",
+        "المعرض" to "com.google.android.apps.photos",
+        "الالبوم" to "com.google.android.apps.photos",
+        "الاغاني" to "com.google.android.apps.youtube.music",
         "التليفون" to "com.google.android.dialer",
         "الهاتف" to "com.google.android.dialer",
         "الرسايل" to "com.google.android.apps.messaging",
@@ -171,36 +176,64 @@ object Apps {
         return hit
     }
 
-    /** The search itself, from the aliases down to the fuzzy last resort. */
-    private fun match(ctx: Context, spoken: String): App? {
+    /**
+     * Which package he means, given what the phone calls its apps and what the tables say.
+     * Nothing here touches Android, so the three phone shapes he might have can be tested on a
+     * laptop: an Arabic-labelled Samsung, an English-labelled Google phone, and a phone where
+     * two apps share one label.
+     *
+     * The phone's own label wins **only when exactly one app answers to it**. When two do, the
+     * table decides, because the same sentence has to open the same app every time.
+     */
+    fun pick(
+        spoken: String,
+        labels: List<Pair<String, String>>,
+        aliases: Map<String, String>,
+        more: List<Pair<String, String>>,
+        installed: Set<String>
+    ): String? {
         val want = squash(spoken)
         if (want.isEmpty()) return null
+        val here = labels.filter { it.second in installed }
+        fun has(pkg: String?): String? = if (pkg != null && pkg in installed) pkg else null
 
-        // First the packages the aliases name, checked directly: this works even when the system
-        // hides the app list from us, which is what "opens nothing" looked like on his phone.
-        fun direct(pkg: String): App? = launchable(ctx, pkg)
-        ALIASES[want]?.let { direct(it) }?.let { return it }
-        ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e -> direct(e.value)?.let { return it } }
-        for ((k, pkg) in MORE) if (squash(k) == want) direct(pkg)?.let { return it }
+        // 1. the phone's own name for it, when only one app carries that name
+        val exact = here.filter { squash(it.first) == want }
+        if (exact.size == 1) return exact[0].second
 
-        val list = all(ctx)
-        ALIASES[want]?.let { pkg -> list.firstOrNull { it.pkg == pkg }?.let { return it } }
-        ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e ->
-            list.firstOrNull { it.pkg == e.value }?.let { return it }
+        // 2. the package this app is known to ship as
+        aliases[want]?.let { has(it) }?.let { return it }
+        aliases.entries.firstOrNull { squash(it.key) == want }?.let { e ->
+            has(e.value)?.let { return it }
         }
-        for ((k, pkg) in MORE) if (squash(k) == want) list.firstOrNull { it.pkg == pkg }?.let { return it }
-        // The package name itself, which is how he says the English ones.
-        list.firstOrNull { it.pkg.equals(spoken.trim(), true) }?.let { return it }
-        // Exact label, then a label that starts with what he said, then one that contains it.
-        list.firstOrNull { squash(it.label) == want }?.let { return it }
-        list.firstOrNull { squash(it.label).startsWith(want) }?.let { return it }
-        list.firstOrNull { squash(it.label).contains(want) }?.let { return it }
-        list.firstOrNull { it.pkg.lowercase().contains(want) }?.let { return it }
-        // Last resort: the app's own name in Arabic, if the label is the English one.
-        ALIASES.entries.firstOrNull { want.contains(squash(it.key)) }?.let { e ->
-            list.firstOrNull { it.pkg == e.value }?.let { return it }
+        for ((k, pkg) in more) if (squash(k) == want) has(pkg)?.let { return it }
+
+        // 3. the package name itself, which is how he says some of the English ones
+        here.firstOrNull { it.second.equals(spoken.trim(), true) }?.let { return it.second }
+
+        // 4. a label that starts with it, then one that contains it
+        here.firstOrNull { squash(it.first).startsWith(want) }?.let { return it.second }
+        here.firstOrNull { squash(it.first).contains(want) }?.let { return it.second }
+        here.firstOrNull { it.second.lowercase().contains(want) }?.let { return it.second }
+
+        // 5. last resort: a name he has used before that this sentence contains
+        aliases.entries.firstOrNull { want.contains(squash(it.key)) }?.let { e ->
+            has(e.value)?.let { return it }
         }
         return null
+    }
+
+    /** The search itself: what is on the phone, then the pure decision above. */
+    private fun match(ctx: Context, spoken: String): App? {
+        val list = all(ctx)
+        val labels = list.map { it.label to it.pkg }
+        // Packages the launcher list can hide still count if they can be launched: that is the
+        // case that used to look like "it opens nothing" on his phone.
+        val launchableAliases = (ALIASES.values + MORE.map { it.second })
+            .filter { pkg -> runCatching { ctx.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false) }
+        val installed = (list.map { it.pkg } + launchableAliases).toSet()
+        val chosen = pick(spoken, labels, ALIASES, MORE, installed) ?: return null
+        return launchable(ctx, chosen)
     }
 
     fun open(ctx: Context, app: App): Boolean {
