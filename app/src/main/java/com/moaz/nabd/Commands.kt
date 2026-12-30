@@ -355,6 +355,22 @@ class NabdBrain(
             )
         }
 
+        // ---- the phone's own state ----
+        if (Regex("البطاريه|البطارية|الشحن|نسبه الشحن").containsMatchIn(text)) {
+            return CommandResult(true, "تم التنفيذ • البطارية", Device.battery(ctx), Gold)
+        }
+        if (Regex("الواي فاي|الوايفاي|الواى فاى|النت|الانترنت|الانترنت|البيانات|الشبكه").containsMatchIn(text)) {
+            return CommandResult(true, "تم التنفيذ • الشبكة", Device.net(ctx), Gold)
+        }
+        if (Regex("الصوت|صوت الفون|المايك").containsMatchIn(text) &&
+            Regex("كام|قد ايه|شغال|مكتوم|واطي|عالي|حاله").containsMatchIn(text)
+        ) {
+            return CommandResult(true, "تم التنفيذ • الصوت", Device.volume(ctx), Gold)
+        }
+        if (Regex("حاله الفون|اخبار الفون|الفون عامل ايه").containsMatchIn(text)) {
+            return CommandResult(true, "تم التنفيذ • حالة الفون", Device.state(ctx), Gold)
+        }
+
         // ---- the screen: one step at a time ----
         fun controlOff() = CommandResult(
             false, "محتاج إذن التحكم",
