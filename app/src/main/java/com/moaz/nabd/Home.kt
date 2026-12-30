@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -44,7 +46,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 val CHIPS = listOf(
@@ -752,7 +757,33 @@ fun HomeTab(
         if (result != null && !orbState.inFlight) ResultCard(result, onUndo)
         // History is a different thing from the answer: it says what he said, and it can be said
         // again with one press.
-        RecentCommands(remember(orbState, result) { recentCommands(ctx) }, onCommand)
+        //
+        // It re-reads, because a command can land from the floating orb while this screen is not
+        // the one running it: keying the read on the app's own orb state and result missed exactly
+        // that case, and the strip went on answering «nothing» after the log had the line. So it
+        // reads again on a slow beat while the screen is actually in front of him, and at once
+        // when he comes back to the app. The read is off the main thread, and the list is only
+        // replaced when it really changed, so an unchanged strip costs nothing to draw.
+        var recent by remember { mutableStateOf(recentCommands(ctx)) }
+        var resumed by remember { mutableStateOf(0) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val obs = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) resumed++
+            }
+            lifecycleOwner.lifecycle.addObserver(obs)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+        }
+        LaunchedEffect(resumed, orbState, result) {
+            while (true) {
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    val now = withContext(Dispatchers.IO) { recentCommands(ctx) }
+                    if (now != recent) recent = now
+                }
+                delay(3000)
+            }
+        }
+        RecentCommands(recent, onCommand)
         CommandPill(onCommand)
         FrequentApps(frequentApps) { onCommand("افتح " + it) }
         ChipRow(onCommand)
