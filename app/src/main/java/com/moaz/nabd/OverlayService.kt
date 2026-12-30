@@ -378,8 +378,13 @@ class OverlayService : Service() {
             else
                 @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
             // The plain flags an overlay needs: no focus, and touches outside it pass through.
+            // LAYOUT_IN_SCREEN is not decoration: without it this window's coordinates start
+            // below the status bar, so the orb sat lower than asked for and the cursor, which
+            // works in screen coordinates from the screen service, would have been drawn one
+            // status bar too low and pressed the wrong thing.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
