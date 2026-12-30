@@ -462,9 +462,61 @@ class NabdBrain(
         return result
     }
 
+    /**
+     * The loop, when there is one and he switched it on.
+     *
+     * Null means «no loop here», and the caller carries on with the router: an app without the
+     * port behaves exactly as it does today, and an app with the port but with the switch off does
+     * too. Every step the loop takes is written to the log, so a wrong step can be traced to it.
+     */
+    private fun runGoal(text: String, goal: AgentGate.Decision.Goal): CommandResult? {
+        val loop = AgentLoops.installed ?: return null
+        if (!AgentPrefs.on(ctx)) return null
+        if (!NabdAccessibility.connected()) return controlOff()
+        NabdLog.record(ctx, "هدف", text + " · " + goal.why)
+        val out = try {
+            loop.run(text, goal.why, NabdPhone(ctx), goal.budget) { said ->
+                NabdLog.record(ctx, "خطوة", said)
+            }
+        } catch (t: Throwable) {
+            AgentOutcome.Failed(t.message ?: t.javaClass.simpleName)
+        }
+        return when (out) {
+            is AgentOutcome.Done -> CommandResult(true, "تم التنفيذ • خطوات", out.said, Success)
+            is AgentOutcome.Blocked ->
+                CommandResult(true, "محتاج أعرف", out.question.ifBlank { out.why }, Amber)
+            is AgentOutcome.Failed -> CommandResult(false, "مقدرتش أكمّلها", out.why, Danger)
+        }
+    }
+
+    /** The loop's own switch. Off by default, and honest when there is nothing to switch on. */
+    private fun agentSwitch(on: Boolean): CommandResult {
+        if (on && AgentLoops.installed == null) {
+            return CommandResult(
+                false, "مش متاح",
+                "العقل الحر لسه مش متثبت في النسخة دي، فهفضل أشتغل بالأوامر اللي فاهمها.",
+                Amber
+            )
+        }
+        AgentPrefs.set(ctx, on)
+        return CommandResult(
+            true, "تم التنفيذ • العقل الحر",
+            if (on) "شغّلت العقل الحر" else "قفلت العقل الحر، هرجع للأوامر المباشرة",
+            Success
+        )
+    }
+
     private fun dispatchOne(raw: String): CommandResult {
         val text = digits(raw.trim())
         if (text.isEmpty()) return CommandResult(false, "لم أفهم الأمر بدقة", "اكتب أو قول أمرك تاني", Danger)
+
+        // The agent loop's switch: off by default, and it says so when there is nothing to switch.
+        if (Regex("فعّل العقل الحر|شغل العقل الحر|شغّل العقل الحر").containsMatchIn(text)) {
+            return agentSwitch(true)
+        }
+        if (Regex("اقفل العقل الحر|بطل العقل الحر|اقفل العقل").containsMatchIn(text)) {
+            return agentSwitch(false)
+        }
 
         // Timer
         // Whole words only: «الإعدادات» contains «عداد», and that turned «افتح الإعدادات» into a
@@ -785,6 +837,17 @@ class NabdBrain(
         if (whole.spokenOnly) return smallTalk(whole)
         if (whole.kind == Egyptian.Kind.CORRECTION) return done(handleCorrection(whole.target), text)
         if (whole.kind == Egyptian.Kind.REPEAT) return repeatLast()
+
+        // 1.5 A goal that needs steps on the phone: the seam in AgentSeam.kt. It fires only when
+        // the loop is installed and he switched it on, and only for a sentence no single command
+        // can answer - the rule is written down in AgentGate.decide. With nothing installed the
+        // gate says «one command» and this line changes nothing at all.
+        val gate = AgentGate.decide(
+            text,
+            enabled = AgentLoops.installed != null && AgentPrefs.on(ctx),
+            knowsApp = { name -> name.isNotBlank() && Apps.find(ctx, name) != null }
+        )
+        if (gate is AgentGate.Decision.Goal) runGoal(text, gate)?.let { return done(it, text) }
 
         // 2. Three things in one breath: three steps, in his order.
         if (Egyptian.isMulti(text, knows)) return done(runPlan(text, knows), text)
