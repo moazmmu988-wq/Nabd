@@ -485,7 +485,10 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
+            // TRANSPARENT, not TRANSLUCENT: a translucent surface is composited with the window
+            // background behind it, and that background is what was drawing a light rectangle
+            // with a rounded-corner shadow under a round orb.
+            PixelFormat.TRANSPARENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
         orbX = dp(10)
@@ -496,6 +499,7 @@ class OverlayService : Service() {
         params = lp
 
         val row = LinearLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -552,7 +556,7 @@ class OverlayService : Service() {
         // One window holds both: the orb and, behind it, the cursor. Two windows meant two
         // permissions and two ways to fail, and the cursor's own window is the one his phone
         // refused.
-        val frame = FrameLayout(this)
+        val frame = FrameLayout(this).apply { setBackgroundColor(android.graphics.Color.TRANSPARENT) }
         frame.addView(row, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT
