@@ -152,7 +152,7 @@ class OrbMotion {
         }
 
         /** The beat envelope the preview draws, at [ms] since the motion started. */
-        fun beat(ms: Float, kind: Beat): Float = when (kind) {
+        private fun beat(ms: Float, kind: Beat): Float = when (kind) {
             Beat.CALM -> 0.5f - 0.5f * cos(((ms % 2600f) / 2600f) * 2f * PI.toFloat())
             Beat.BREATH -> 0.5f - 0.5f * cos(((ms % 2400f) / 2400f) * 2f * PI.toFloat())
             Beat.VOICE -> {
@@ -239,7 +239,7 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
         // Obsidian glass
         drawCircle(
             brush = Brush.radialGradient(
-                SPHERE_STOPS,
+                *SPHERE_STOPS.toTypedArray(),
                 center = Offset(c.x, c.y - r * 0.12f),
                 radius = r * 1.41f
             ),

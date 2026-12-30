@@ -141,30 +141,37 @@ class NabdAccessibility : AccessibilityService() {
         val r = Rect()
         node.getBoundsInScreen(r)
         // The ring closes to the size of the thing it is about to press, never over the text.
-        moveCursor(r.centerX().toFloat(), r.centerY().toFloat(), r.height().toFloat(), CursorView.Kind.TAP, null) { ok ->
-            if (ok) onResult(true, "دوست على " + (node.text?.toString() ?: node.contentDescription?.toString() ?: text))
-            else {
-                val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
-                onResult(clicked, if (clicked) "دوست على $text" else "مقدرتش أدوس على $text")
+        val cx = r.centerX().toFloat()
+        val cy = r.centerY().toFloat()
+        moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TAP, null) {
+            dispatchTap(cx, cy) { ok ->
+                if (ok) onResult(true, "دوست على " + (node.text?.toString() ?: node.contentDescription?.toString() ?: text))
+                else {
+                    val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+                    onResult(clicked, if (clicked) "دوست على $text" else "مقدرتش أدوس على $text")
+                }
             }
         }
     }
 
     /** One tap at an exact point, after the cursor has visibly arrived there. */
     fun tapPoint(x: Float, y: Float, onDone: (Boolean) -> Unit) {
-        moveCursor(x, y, 0f, CursorView.Kind.TAP, null) {
-            val path = Path().apply { moveTo(x, y) }
-            val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
-                .build()
-            val sent = runCatching {
-                dispatchGesture(gesture, object : GestureResultCallback() {
-                    override fun onCompleted(gestureDescription: GestureDescription?) { onDone(true) }
-                    override fun onCancelled(gestureDescription: GestureDescription?) { onDone(false) }
-                }, main)
-            }.getOrDefault(false)
-            if (!sent) onDone(false)
-        }
+        moveCursor(x, y, 0f, CursorView.Kind.TAP, null) { dispatchTap(x, y, onDone) }
+    }
+
+    /** The gesture itself: one short press at the point the cursor is standing on. */
+    private fun dispatchTap(x: Float, y: Float, onDone: (Boolean) -> Unit) {
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        val sent = runCatching {
+            dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { onDone(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { onDone(false) }
+            }, main)
+        }.getOrDefault(false)
+        if (!sent) onDone(false)
     }
 
     /** One page at a time, on whatever scrolls. */
