@@ -42,7 +42,14 @@ class FlowTest {
         for (attempt in 0 until 3) {
             dev.findObject(By.desc("cmd-input"))?.text = text
             Thread.sleep(500)
-            dev.findObject(By.desc("cmd-send"))?.click()
+            if (attempt == 0) {
+                // the keyboard covers the button: dismiss it, then tap
+                dev.pressBack()
+                Thread.sleep(400)
+                dev.findObject(By.desc("cmd-send"))?.click()
+            } else {
+                dev.pressEnter()
+            }
             for (i in 0 until 25) {
                 if (dev.findObject(By.descStartsWith("result:")) != null) return
                 Thread.sleep(400)

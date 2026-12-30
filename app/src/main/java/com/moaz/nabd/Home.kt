@@ -19,6 +19,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -179,12 +182,20 @@ fun CommandPill(onSubmit: (String) -> Unit) {
                 if (text.isEmpty()) {
                     Text("اكتب أمرك بالمصري… (مصروف / تذكير / تايمر)", style = BodyStyle.copy(color = Placeholder))
                 }
+                val submit = {
+                    if (text.isNotBlank()) {
+                        onSubmit(text)
+                        text = ""
+                    }
+                }
                 BasicTextField(
                     value = text,
                     onValueChange = { text = it },
                     textStyle = BodyStyle,
                     singleLine = true,
                     cursorBrush = SolidColor(Gold),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "cmd-input" }
                 )
             }
