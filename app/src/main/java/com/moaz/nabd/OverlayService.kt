@@ -27,6 +27,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.graphics.drawable.GradientDrawable
@@ -184,7 +185,10 @@ class OverlayService : Service() {
         rec = null
         runCatching { speaker.shutdown() }
         runCatching { application.unregisterActivityLifecycleCallbacks(appLifecycle) }
-        runCatching { orb?.parent?.let { parent -> wm?.removeView(parent as View) } }
+        runCatching { root?.let { frame -> wm?.removeView(frame) } }
+        root = null
+        orbRow = null
+        cursorView = null
         orb = null
         dropCursor()
         OrbPos.clear()
@@ -235,9 +239,80 @@ class OverlayService : Service() {
             ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }.getOrDefault(false)
 
-    // ---- the cursor, in this window -----------------------------------------
+    // ---- the cursor, in the orb's own window --------------------------------
 
+    /**
+     * There is one window, not two. On his phone the cursor's separate control window was
+     * refused and the cursor never appeared at all, while the orb's own window has been on his
+     * screen all night. So the cursor is a child of that window: same permission, same window,
+     * one way to fail. While a step is running the window stretches to the whole screen and
+     * stops taking touches; when the step is over it goes back to being the little orb.
+     */
     private var cursorView: CursorView? = null
+    private var orbRow: LinearLayout? = null
+    private var root: FrameLayout? = null
+    private var orbX = 0
+    private var orbY = 0
+    private var acting = false
+
+    private fun stretchForCursor() {
+        if (acting) return
+        val manager = wm ?: return
+        val frame = root ?: return
+        val lp = params ?: return
+        acting = true
+        lp.width = WindowManager.LayoutParams.MATCH_PARENT
+        lp.height = WindowManager.LayoutParams.MATCH_PARENT
+        lp.x = 0
+        lp.y = 0
+        // Full screen and untouchable: every press belongs to the app underneath, as before.
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        // The orb keeps the place it had, by margin instead of by window offset.
+        orbRow?.let { row ->
+            (row.layoutParams as? FrameLayout.LayoutParams)?.let { f ->
+                f.leftMargin = orbX
+                f.topMargin = orbY
+                f.width = FrameLayout.LayoutParams.WRAP_CONTENT
+                f.height = FrameLayout.LayoutParams.WRAP_CONTENT
+                row.layoutParams = f
+            }
+        }
+        cursorView?.let { c ->
+            c.layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            c.visibility = View.VISIBLE
+        }
+        runCatching { manager.updateViewLayout(frame, lp) }
+        applyOrbVisibility()
+    }
+
+    private fun shrinkAfterCursor() {
+        if (!acting) return
+        val manager = wm ?: return
+        val frame = root ?: return
+        val lp = params ?: return
+        acting = false
+        lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+        lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+        lp.x = orbX
+        lp.y = orbY
+        lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        orbRow?.let { row ->
+            (row.layoutParams as? FrameLayout.LayoutParams)?.let { f ->
+                f.leftMargin = 0
+                f.topMargin = 0
+                row.layoutParams = f
+            }
+        }
+        cursorView?.let { c ->
+            c.visibility = View.INVISIBLE
+            c.layoutParams = FrameLayout.LayoutParams(0, 0)
+        }
+        runCatching { manager.updateViewLayout(frame, lp) }
+        applyOrbVisibility()
+    }
 
     private fun cursorStepNow(
         x: Float,
@@ -249,48 +324,36 @@ class OverlayService : Service() {
     ) {
         val manager = wm ?: getSystemService(WindowManager::class.java)
         if (manager == null) { onTap(); return }
-        var view = cursorView
-        if (view == null) {
-            val v = CursorView(this)
-            val lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                else
-                    @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            )
-            lp.gravity = Gravity.TOP or Gravity.START
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                lp.layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
-            val added = runCatching { manager.addView(v, lp) }
-            if (added.isFailure) {
-                NabdLog.record(this, "مؤشر", "نافذة الدايرة رفضت المؤشر: " + (added.exceptionOrNull()?.message ?: "?"))
-                onTap()
-                return
-            }
-            cursorView = v
-            view = v
+        wm = manager
+        val frame = root
+        val view = cursorView
+        if (frame == null || view == null) {
+            NabdLog.record(this, "مؤشر", "مفيش نافذة للدايرة، الدوسة بتحصل من غير مؤشر")
+            onTap()
+            return
         }
         // Executing on the screen is a state of its own: the orb must not look idle while a
         // finger it does not have is pressing things for him.
         setOrb(OrbState.ACTING)
-        view.runTo(x, y, kind, height, step, onTap = {
-            onTap()
-            if (!stopping && phase == Phase.WORK) setOrb(OrbState.THINKING)
-        })
+        stretchForCursor()
+        // One frame later, so the view has the full-screen size the travel is measured against.
+        view.post {
+            view.runTo(x, y, kind, height, step, onTap = {
+                onTap()
+                if (!stopping && phase == Phase.WORK) setOrb(OrbState.THINKING)
+            }, onDone = { shrinkAfterCursor() })
+        }
     }
 
+    /**
+     * The step is over. The cursor fades where it stands and the window goes back to being the
+     * little orb; the view itself stays, because it is the same window's child now and a second
+     * window is exactly what his phone refused.
+     */
     private fun dropCursor() {
         val v = cursorView ?: return
-        cursorView = null
-        runCatching { wm?.removeView(v) }
+        runCatching { v.fadeOut() }
+        main.postDelayed({ runCatching { shrinkAfterCursor() } }, 460)
     }
 
     // ---- the window ---------------------------------------------------------
@@ -299,9 +362,8 @@ class OverlayService : Service() {
 
     /** Tells the cursor where the orb's centre is, so it returns into it at the end. */
     private fun publishOrb() {
-        val lp = params ?: return
         val size = dp(124)
-        OrbPos.set(lp.x + size / 2f, lp.y + size / 2f, size / 2f)
+        OrbPos.set(orbX + size / 2f, orbY + size / 2f, size / 2f)
     }
 
     private fun showOrb() {
@@ -316,14 +378,21 @@ class OverlayService : Service() {
             else
                 @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
             // The plain flags an overlay needs: no focus, and touches outside it pass through.
+            // LAYOUT_IN_SCREEN is not decoration: without it this window's coordinates start
+            // below the status bar, so the orb sat lower than asked for and the cursor, which
+            // works in screen coordinates from the screen service, would have been drawn one
+            // status bar too low and pressed the wrong thing.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        lp.x = dp(10)
+        orbX = dp(10)
         // Below the notification bar, which is the space he asked for.
-        lp.y = statusBarHeight() + dp(18)
+        orbY = statusBarHeight() + dp(18)
+        lp.x = orbX
+        lp.y = orbY
         params = lp
 
         val row = LinearLayout(this).apply {
@@ -336,9 +405,21 @@ class OverlayService : Service() {
         view.onTap = { if (phase == Phase.WAKE) wakeUp() }
         view.onLongPress = { stopSelf() }
         view.onDrag = { dx, dy ->
-            lp.x += dx.toInt()
-            lp.y += dy.toInt()
-            runCatching { manager.updateViewLayout(row, lp) }
+            orbX += dx.toInt()
+            orbY += dy.toInt()
+            if (acting) {
+                // Stretched for a cursor: the orb moves by margin, the window stays full screen.
+                (row.layoutParams as? FrameLayout.LayoutParams)?.let { f ->
+                    f.leftMargin = orbX
+                    f.topMargin = orbY
+                    row.layoutParams = f
+                }
+                runCatching { manager.updateViewLayout(root ?: row, lp) }
+            } else {
+                lp.x = orbX
+                lp.y = orbY
+                runCatching { manager.updateViewLayout(row, lp) }
+            }
             publishOrb()
         }
         view.contentDescription = "overlay-orb:" + orbState.name
@@ -366,7 +447,23 @@ class OverlayService : Service() {
 
         orb = view
         say = bubble
-        runCatching { manager.addView(row, lp) }
+        orbRow = row
+
+        // One window holds both: the orb and, behind it, the cursor. Two windows meant two
+        // permissions and two ways to fail, and the cursor's own window is the one his phone
+        // refused.
+        val frame = FrameLayout(this)
+        frame.addView(row, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        ))
+        val cursor = CursorView(this)
+        cursor.visibility = View.INVISIBLE
+        frame.addView(cursor, FrameLayout.LayoutParams(0, 0))
+        root = frame
+        cursorView = cursor
+
+        runCatching { manager.addView(frame, lp) }
         applyOrbVisibility()
         // Where the orb is, so the cursor can come back inside it.
         publishOrb()
@@ -611,6 +708,10 @@ class OverlayService : Service() {
     private fun returnToListening(afterMs: Long, keepSuccessMs: Long) {
         watchdog?.let { main.removeCallbacks(it) }
         watchdog = null
+        // Whatever happened to the step, the window must be the little orb again and the cursor
+        // gone: a window left stretched is untouchable, and he would not be able to tap the orb.
+        runCatching { cursorView?.fadeOut() }
+        shrinkAfterCursor()
         NabdLog.record(this, "دايرة", "رجعت أسمع")
         phase = Phase.WAKE
         if (keepSuccessMs <= 0L) {
