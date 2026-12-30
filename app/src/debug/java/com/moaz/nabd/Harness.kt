@@ -77,6 +77,6 @@ private fun HarnessScreen(mode: String, state: OrbState, tab: String, freeze: Lo
                 frozenOrbMs = freeze
             )
         }
-        Dock(0) {}
+        Dock(if (tab == "expenses") 1 else if (tab == "agenda") 2 else 0) {}
     }
 }
