@@ -38,14 +38,26 @@ class OrbMotionTest {
         assertTrue("and the two must not be the same colour", warmth(listening.halo) - warmth(deaf.halo) > 0.20f)
     }
 
-    /** No rings leave a deaf orb, in any state, and every ring it does draw is a state's own. */
+    /**
+     * No rings leave a deaf orb — but only where hearing is the point. The grey belongs to the
+     * states whose job is to listen: a finished command keeps its own colour and its own motion,
+     * because nothing about it is pretending to hear him.
+     */
     @Test
-    fun aDeafOrbDrawsNoRings() {
-        for (s in all) {
+    fun aDeafOrbDrawsNoRingsWhereHearingIsThePoint() {
+        val listening = all.filter { it.micLive }
+        assertEquals("the states whose job is to hear him", 3, listening.size)
+        for (s in listening) {
             val deaf = OrbMotion.at(s, 900, muted = true)
             assertEquals("$s: rings leaving a closed microphone", 0, deaf.rippleRings)
             assertEquals("$s: ring alpha with a closed microphone", 0f, deaf.rippleAlpha, 0.0001f)
             assertEquals("$s: ring phase with a closed microphone", 0f, deaf.ripplePhase, 0.0001f)
+            assertTrue("$s must be drawn as deaf when the microphone is closed", deaf.muted)
+        }
+        for (s in all - listening.toSet()) {
+            val frame = OrbMotion.at(s, 900, muted = true)
+            assertTrue("$s is not a listening state, so it must not be drawn as deaf", !frame.muted)
+            assertEquals("$s keeps its own light", OrbMotion.at(s, 900).halo, frame.halo)
         }
         assertTrue("the listening orb does draw its swell", OrbMotion.at(OrbState.LISTENING, 900).rippleRings > 0)
         assertTrue("the waiting orb knocks for his hand", OrbMotion.at(OrbState.WAITING, 900).rippleRings > 0)

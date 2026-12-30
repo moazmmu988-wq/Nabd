@@ -43,7 +43,10 @@ class OrbHonestyTest {
         assertEquals("بسمع كلامك…", OrbState.HEARING.bubble(answer))
         assertEquals("بفهم الأمر…", OrbState.THINKING.bubble(answer))
         assertEquals("بنفّذ على الشاشة…", OrbState.ACTING.bubble(answer))
-        assertEquals("مستني منك دوسة", OrbState.WAITING.bubble(answer))
+        // While it waits for him it usually has something to say — the line it is waiting on —
+        // and the short form is only for when there is nothing else.
+        assertEquals("the line it is waiting on", answer, OrbState.WAITING.bubble(answer))
+        assertEquals("مستني منك دوسة", OrbState.WAITING.bubble(null))
         assertEquals("an answer is only shown where one was produced", answer, OrbState.SUCCESS.bubble(answer))
         assertEquals(answer, OrbState.SPEAKING.bubble(answer))
         assertEquals("an error with no reason still says something", "مش عارف أعملها", OrbState.ERROR.bubble(null))
