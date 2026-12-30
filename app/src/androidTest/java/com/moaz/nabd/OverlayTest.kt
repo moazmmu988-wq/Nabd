@@ -26,10 +26,13 @@ class OverlayTest {
         dev.takeScreenshot(File(files(), name))
     }
 
-    private fun startApp() {
+    /** The first launch shows the splash; coming back to a live activity does not. */
+    private fun startApp(expectSplash: Boolean = true) {
         dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
-        assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 20_000))
-        dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
+        if (expectSplash) {
+            assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 20_000))
+            dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
+        }
         assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 25_000))
         Thread.sleep(600)
     }
@@ -78,7 +81,7 @@ class OverlayTest {
         shot("overlay_command_done.png")
 
         // And it really landed: the app shows it.
-        startApp()
+        startApp(expectSplash = false)
         dev.findObject(By.desc("dock:المصاريف")).click()
         Thread.sleep(900)
         shot("overlay_expense_saved.png")
