@@ -71,17 +71,23 @@ object Apps {
         "الالعاب" to "com.sec.android.app.gamehub"
     )
 
+    /** Words that carry no name: the command itself and the filler he speaks. */
+    private val FILLER = setOf(
+        "يا", "لي", "لى", "و", "تطبيق", "برنامج", "ابل", "app",
+        "افتح", "شغل", "ادخل", "دخل", "شغلي"
+    )
+
     /** Egyptian speech, folded down to something comparable. */
-    fun norm(s: String): String = s
-        .replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
-        .replace(Regex("[إأآٱ]"), "ا")
-        .replace(Regex("ى"), "ي")
-        .replace(Regex("ة"), "ه")
-        .replace(Regex("^(يا\\s+)"), "")
-        .replace(Regex("\\b(لي|لى|ال|تطبيق|برنامج|ابل|app)\\b"), " ")
-        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-        .trim()
-        .lowercase()
+    fun norm(s: String): String {
+        val cleaned = s
+            .replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
+            .replace(Regex("[إأآٱ]"), "ا")
+            .replace(Regex("ى"), "ي")
+            .replace(Regex("ة"), "ه")
+        val tokens = cleaned.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
+        val kept = tokens.filter { it.lowercase() !in FILLER }
+        return kept.joinToString(" ").lowercase()
+    }
 
     private fun squash(s: String) = norm(s).replace(" ", "")
 
