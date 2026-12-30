@@ -44,8 +44,10 @@ class OrbHonestyTest {
         assertEquals("بفهم الأمر…", OrbState.THINKING.bubble(answer))
         assertEquals("بنفّذ على الشاشة…", OrbState.ACTING.bubble(answer))
         // While it waits for him it usually has something to say — the line it is waiting on —
-        // and the short form is only for when there is nothing else.
-        assertEquals("the line it is waiting on", answer, OrbState.WAITING.bubble(answer))
+        // but that line arrives in its own parameter, never borrowed from the answer to the
+        // command before. With no line to wait on, it falls back to the short form.
+        assertEquals("مستني منك دوسة", OrbState.WAITING.bubble(answer))
+        assertEquals("the line it is waiting on", "دوس على المكان اللي تقصده", OrbState.WAITING.bubble(answer, waitingOn = "دوس على المكان اللي تقصده"))
         assertEquals("مستني منك دوسة", OrbState.WAITING.bubble(null))
         assertEquals("an answer is only shown where one was produced", answer, OrbState.SUCCESS.bubble(answer))
         assertEquals(answer, OrbState.SPEAKING.bubble(answer))
