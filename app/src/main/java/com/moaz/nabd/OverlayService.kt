@@ -62,6 +62,9 @@ class OverlayService : Service() {
         /** Debug builds only: the emulator has no microphone, so the window can be proven without it. */
         @Volatile var listenForWakeWord = true
 
+        /** Only so the debug bridge can write a log line when no service is running. */
+        @Volatile private var lastCtx: android.content.Context? = null
+
         const val ACTION_STOP = "com.moaz.nabd.OVERLAY_STOP"
 
         /** The gap between two listening sessions, and the ceiling the backoff may reach. */
@@ -79,7 +82,13 @@ class OverlayService : Service() {
 
         /** Debug builds only: feeds recognised text in, exactly as the recogniser would. */
         fun inject(text: String): Boolean {
-            val s = active ?: return false
+            val s = active
+            if (s == null) {
+                // Debug bridge only. If this line is ever in the log, the words were fed in
+                // while no overlay was running, and nothing else would have said so.
+                lastCtx?.let { NabdLog.record(it, "دايرة", "كلام جه والدايرة مش شغالة: " + text) }
+                return false
+            }
             s.injectHeard(text)
             return true
         }
@@ -148,6 +157,7 @@ class OverlayService : Service() {
         super.onCreate()
         running = true
         active = this
+        lastCtx = applicationContext
         store = Store(applicationContext)
         timer = TimerController(applicationContext, store)
         brain = NabdBrain(applicationContext, store, timer)
@@ -936,10 +946,14 @@ class OverlayService : Service() {
 
     /** Debug builds inject recognised text here, so the emulator can prove the path end to end. */
     fun injectHeard(text: String) {
+        // Debug bridge only: the log says which door the words came through, so a test that
+        // fails on the next step can be read instead of guessed at.
         if (WakeWord.matches(text)) {
             val cmd = WakeWord.command(text)
+            NabdLog.record(this, "سمع", "wake word: «$text» وأمره «$cmd» · phase=$phase")
             if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
         } else {
+            NabdLog.record(this, "سمع", "أمر: «$text» · phase=$phase")
             runCommand(text)
         }
     }
