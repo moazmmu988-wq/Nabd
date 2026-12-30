@@ -574,8 +574,23 @@ class OverlayService : Service() {
         }
     }
 
+    /**
+     * He spoke while the last command is still running. Dropping it in silence is the worst
+     * outcome - he says something, nothing happens, and nothing tells him why - so it says so,
+     * in the bubble and in the log, and the turn he is already waiting for finishes.
+     */
+    private fun sayBusy(heard: String) {
+        val busyLine = "لسه بخلص اللي قبله، استنى ثانية"
+        answerWith(busyLine)
+        showBubble(busyLine, keep = true)
+        NabdLog.record(this, "دايرة", "أمر جه وأنا بشتغل: $heard")
+    }
+
     private fun wakeUp() {
-        if (phase == Phase.WORK) return
+        if (phase == Phase.WORK) {
+            sayBusy("يا نبض")
+            return
+        }
         // A new command always wins: whatever is being said stops, the mic opens.
         runCatching { speaker.stop() }
         hideBubbleNow()
@@ -610,7 +625,10 @@ class OverlayService : Service() {
     }
 
     private fun runCommand(text: String) {
-        if (phase == Phase.WORK) return
+        if (phase == Phase.WORK) {
+            sayBusy(text)
+            return
+        }
         hideBubbleNow()
         // «تراجع» from the orb itself, about the last thing it did.
         if (Regex("^(تراجع|الغ|الغي|ارجع عن|رجّع|رجع)$").containsMatchIn(text.trim())) {
