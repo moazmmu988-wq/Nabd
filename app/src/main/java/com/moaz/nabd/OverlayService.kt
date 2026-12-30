@@ -708,6 +708,10 @@ class OverlayService : Service() {
     private fun returnToListening(afterMs: Long, keepSuccessMs: Long) {
         watchdog?.let { main.removeCallbacks(it) }
         watchdog = null
+        // Whatever happened to the step, the window must be the little orb again and the cursor
+        // gone: a window left stretched is untouchable, and he would not be able to tap the orb.
+        runCatching { cursorView?.fadeOut() }
+        shrinkAfterCursor()
         NabdLog.record(this, "دايرة", "رجعت أسمع")
         phase = Phase.WAKE
         if (keepSuccessMs <= 0L) {
