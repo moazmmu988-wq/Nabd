@@ -18,7 +18,10 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a run that is already going: the emulator suite needs twelve uninterrupted
+  # minutes, and every push used to kill it halfway. A newer push replaces the pending run, and
+  # the running one finishes and publishes before it. Slower, but the proof actually happens.
+  cancel-in-progress: false
 
 jobs:
   build:

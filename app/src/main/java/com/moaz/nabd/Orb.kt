@@ -115,10 +115,14 @@ enum class OrbState(val label: String) {
     /**
      * The words under the orb on the home screen. The state's own words win, so the line can
      * never lag behind the drawing; the one exception is the live transcript, which is only
-     * allowed to stand in while it is actually hearing him.
+     * allowed to stand in while it is actually hearing him. A deaf orb says it cannot hear,
+     * in the app exactly as in the floating circle.
      */
-    fun statusLine(heard: String = ""): String =
-        if ((this == LISTENING || this == HEARING) && heard.isNotBlank()) heard else label
+    fun statusLine(heard: String = "", muted: Boolean = false): String = when {
+        muted && micLive -> ORB_MUTED_LABEL
+        (this == LISTENING || this == HEARING) && heard.isNotBlank() -> heard
+        else -> label
+    }
 }
 
 /**
