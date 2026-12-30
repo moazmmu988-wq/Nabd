@@ -307,7 +307,12 @@ def main():
     wait_idle()
     # Opening Settings is an intent: nothing is pressed, so no cursor is ever drawn. The press
     # is what has to be watched, so the next sentence is one whose only outcome is a tap.
-    broadcast("دوس على الواي فاي")
+    # «دوس على الواي فاي» is answered as a status question before any press happens, so the
+    # press is tested inside our own app instead: the dock's expenses tab can only be reached
+    # by pressing it, and nothing can answer it as a status.
+    shell("am", "start", "-W", "-n", "com.moaz.nabd/.MainActivity")
+    time.sleep(3.0)
+    broadcast("دوس على المصاريف")
     burst("06-cursor-and-tap", 16.0, every=0.3)
     shot("06b-after-tap")
 
@@ -315,8 +320,9 @@ def main():
     # He talks in bursts. A second sentence that arrives while the first is still being
     # answered used to be dropped in silence, so both are sent and the log is checked for both.
     wait_idle()
+    broadcast("افتح الإعدادات")
+    time.sleep(0.6)
     broadcast("البطارية كام")
-    broadcast("الصوت كام")
     time.sleep(10.0)
     shot("07b-back-to-back")
 
