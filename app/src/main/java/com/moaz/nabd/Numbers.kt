@@ -24,7 +24,9 @@ object Numbers {
         val tokens = text.split(Regex("[\\s،,.]+"))
         var total = 0
         var seen = false
-        for (t in tokens) {
+        for (raw in tokens) {
+            // «مية وخمسين» arrives as one word with the و stuck to it.
+            val t = raw.removePrefix("و").trim()
             val n = WORDS[t] ?: continue
             seen = true
             total += n

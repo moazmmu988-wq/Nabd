@@ -19,7 +19,8 @@ class WakeWordTest {
 
     @Test
     fun doesNotWakeOnAnythingElse() {
-        for (t in listOf("نبض", "الحق عليا", "دفعت ٥٠ جنيه", "فكرني بكرة الصبح")) {
+        // «نبض» alone is a wake word now, so it is not in this list; a mention mid-sentence is.
+        for (t in listOf("قلبي فيه نبض", "الحق عليا", "دفعت ٥٠ جنيه", "فكرني بكرة الصبح")) {
             assertFalse(t, WakeWord.matches(t))
         }
     }
