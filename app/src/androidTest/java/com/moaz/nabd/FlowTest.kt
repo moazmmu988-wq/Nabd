@@ -33,24 +33,21 @@ class FlowTest {
         Thread.sleep(800)
     }
 
-    /** Types into the pill and sends; retries the whole gesture if no result card shows up. */
+    /** Types into the pill and sends: the keyboard's Send action first, the button as a fallback. */
     private fun type(text: String) {
         val field = dev.wait(Until.findObject(By.desc("cmd-input")), 8000)
         assertNotNull("command pill missing", field)
         field.click()
         Thread.sleep(400)
-        for (attempt in 0 until 3) {
+        for (attempt in 0 until 4) {
             dev.findObject(By.desc("cmd-input"))?.text = text
             Thread.sleep(500)
-            if (attempt == 0) {
-                // the keyboard covers the button: dismiss it, then tap
-                dev.pressBack()
-                Thread.sleep(400)
-                dev.findObject(By.desc("cmd-send"))?.click()
-            } else {
+            if (attempt % 2 == 0) {
                 dev.pressEnter()
+            } else {
+                dev.findObject(By.desc("cmd-send"))?.click()
             }
-            for (i in 0 until 25) {
+            for (i in 0 until 15) {
                 if (dev.findObject(By.descStartsWith("result:")) != null) return
                 Thread.sleep(400)
             }
