@@ -45,6 +45,7 @@ class NabdAccessibility : AccessibilityService() {
 
     private val main = Handler(Looper.getMainLooper())
     private var cursor: CursorView? = null
+    private var cursorProblem: String? = null
     private var cursorParams: WindowManager.LayoutParams? = null
 
     override fun onServiceConnected() {
@@ -57,7 +58,7 @@ class NabdAccessibility : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             serviceInfo = si
         }
-        showCursor()
+        ensureCursor()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -165,7 +166,7 @@ class NabdAccessibility : AccessibilityService() {
         val cy = r.centerY().toFloat()
         moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TAP, null) {
             dispatchTap(cx, cy) { ok ->
-                if (ok) onResult(true, "دوست على " + (node.text?.toString() ?: node.contentDescription?.toString() ?: text))
+                if (ok) onResult(true, "دوست على " + (node.text?.toString() ?: node.contentDescription?.toString() ?: text) + cursorHint())
                 else {
                     val clicked = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
                     onResult(clicked, if (clicked) "دوست على $text" else "مقدرتش أدوس على $text")
@@ -217,7 +218,7 @@ class NabdAccessibility : AccessibilityService() {
                 runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
                 ok = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
             }
-            onResult(ok, if (ok) "كتبت «$what»" else "مقدرتش أكتب في الخانة دي")
+            onResult(ok, (if (ok) "كتبت «$what»" else "مقدرتش أكتب في الخانة دي") + cursorHint())
         }
     }
 
@@ -287,9 +288,21 @@ class NabdAccessibility : AccessibilityService() {
 
     // ---- the gold cursor ---------------------------------------------------
 
-    private fun showCursor() {
-        if (cursor != null) return
-        val wm = getSystemService(WindowManager::class.java) ?: return
+    /**
+     * The cursor's own window. It is added once, checked, and tried again on the next command:
+     * a window that quietly failed to attach is why the cursor never came out on his phone.
+     */
+    private fun ensureCursor(): Boolean {
+        val shown = cursor
+        if (shown != null && shown.isAttachedToWindow) return true
+        if (shown != null) {
+            runCatching { getSystemService(WindowManager::class.java)?.removeView(shown) }
+            cursor = null
+        }
+        val wm = getSystemService(WindowManager::class.java) ?: run {
+            cursorProblem = "مفيش وصول للنوافذ"
+            return false
+        }
         val view = CursorView(this)
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -301,10 +314,30 @@ class NabdAccessibility : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.START
-        runCatching { wm.addView(view, lp) }
+        val added = runCatching { wm.addView(view, lp) }
+        if (added.isFailure) {
+            val why = added.exceptionOrNull()
+            cursorProblem = (why?.message ?: why?.javaClass?.simpleName ?: "مش معروف").take(80)
+            NabdLog.record(this, "مؤشر", "نافذة المؤشر اترفضت: " + cursorProblem)
+            return false
+        }
         cursor = view
         cursorParams = lp
+        cursorProblem = null
+        // A window that was accepted but never laid out draws nothing, and that looks identical
+        // to a cursor that was never added: check the size it actually got.
+        view.post {
+            if (view.width == 0 || view.height == 0) {
+                cursorProblem = "المؤشر اتضاف بمقاس صفر"
+                NabdLog.record(this, "مؤشر", "المؤشر اتضاف بمقاس صفر")
+            }
+        }
+        return true
     }
+
+    /** A short note for the answer when the cursor cannot be drawn, or nothing when it can. */
+    private fun cursorHint(): String =
+        cursorProblem?.let { " (المؤشر مش راضي يترسم: $it)" } ?: ""
 
     private fun hideCursor() {
         val view = cursor ?: return
@@ -317,12 +350,12 @@ class NabdAccessibility : AccessibilityService() {
     }
 
     private fun moveCursor(x: Float, y: Float, height: Float, kind: CursorView.Kind, step: String?, then: () -> Unit) {
-        val view = cursor
-        if (view == null) {
+        if (!ensureCursor()) {
+            // No cursor: the step still happens, and the answer says why nothing was drawn.
             then()
             return
         }
-        view.runTo(x, y, kind, height, step, then)
+        cursor?.runTo(x, y, kind, height, step, then) ?: then()
     }
 
     /** «الهدف مش موجود»: the cursor shows its question mark where the thing should have been. */

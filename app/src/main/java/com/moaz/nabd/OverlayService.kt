@@ -105,6 +105,8 @@ class OverlayService : Service() {
 
     private var rec: SpeechRecognizer? = null
     private var phase = Phase.WAKE
+    private var workToken = 0
+    private var watchdog: Runnable? = null
     private var misses = 0
     private var pending: Runnable? = null
     private var lastNotified = ""
@@ -278,6 +280,11 @@ class OverlayService : Service() {
      * breath. Now: a single pending restart, a real gap between sessions, backoff that grows, and
      * a pause when the recogniser keeps refusing.
      */
+    private companion object {
+        /** Longer than any answer should take: a guard, not a schedule. */
+        const val WORK_MAX_MS = 30_000L
+    }
+
     private fun scheduleListen(afterMs: Long) {
         if (stopping) return
         pending?.let { main.removeCallbacks(it) }
@@ -382,6 +389,8 @@ class OverlayService : Service() {
     }
 
     private fun backToWaiting(afterMs: Long) {
+        watchdog?.let { main.removeCallbacks(it) }
+        watchdog = null
         phase = Phase.WAKE
         setOrb(OrbState.IDLE)
         notify("قول «يا نبض» أو دوس على الدائرة")
@@ -392,12 +401,26 @@ class OverlayService : Service() {
         if (phase == Phase.WORK) return
         runCatching { speaker.stop() }
         phase = Phase.WORK
+        // If the answer, the voice or the notification ever fails to come back, this turns the
+        // mic on again anyway. Without it a single silent failure left the orb deaf until he
+        // stopped the circle and started it again.
+        val token = ++workToken
+        watchdog?.let { main.removeCallbacks(it) }
+        val guard = Runnable {
+            if (!stopping && phase == Phase.WORK && token == workToken) {
+                NabdLog.record(this, "استثناء", "الأمر طول، رجعت أسمع: " + text)
+                backToWaiting(GAP_MS)
+            }
+        }
+        watchdog = guard
+        main.postDelayed(guard, WORK_MAX_MS)
         // The mic goes quiet while the voice speaks, so it never hears نَبْض's own answer.
         pending?.let { main.removeCallbacks(it) }
         pending = null
         runCatching { rec?.cancel() }
         setOrb(OrbState.THINKING)
         scope.launch {
+            try {
             val res = withContext(Dispatchers.IO) { runCatching { brain.run(text) }.getOrElse { CommandResult(false, "حصلت مشكلة", "مقدرتش أنفّذ الأمر", Danger) } }
             var spoken = res.detail
             if (res.ok) {
@@ -420,6 +443,11 @@ class OverlayService : Service() {
             }
             speaker.speak(spoken) {
                 main.postDelayed({ if (!stopping) backToWaiting(GAP_MS) }, GAP_MS)
+            }
+            } catch (t: Throwable) {
+                // The orb lives in this process: an answer that fails must still give the mic back.
+                NabdLog.record(this@OverlayService, "خطأ", "الأمر وقع: " + (t.message ?: t.javaClass.simpleName))
+                backToWaiting(GAP_MS)
             }
         }
     }

@@ -301,16 +301,30 @@ class Speaker(private val ctx: Context) {
             return
         }
         val worker = Thread {
-            val audio = runCatching { GeminiTts.synth(app, key, text) }.getOrNull()
-            if (id != generation) return@Thread
-            if (audio != null && audio.pcm.isNotEmpty()) {
-                lastSource = "gemini"
-                PcmPlayer.play(app, audio.pcm, audio.sampleRate) { id != generation }
+            // Whatever happens in here, the caller's next step runs exactly once: a turn that
+            // never comes back leaves نَبْض waiting for a voice that already stopped.
+            var handed = false
+            fun hand() {
+                if (handed) return
+                handed = true
                 busy.set(false)
                 if (id == generation) main.post { onDone?.invoke() }
-                return@Thread
             }
-            main.post { speakWithDevice(text, id, onDone) }
+            try {
+                val audio = runCatching { GeminiTts.synth(app, key, text) }.getOrNull()
+                if (id != generation) return@Thread
+                if (audio != null && audio.pcm.isNotEmpty()) {
+                    lastSource = "gemini"
+                    runCatching { PcmPlayer.play(app, audio.pcm, audio.sampleRate) { id != generation } }
+                    hand()
+                    return@Thread
+                }
+                main.post { speakWithDevice(text, id, onDone) }
+                handed = true
+            } catch (t: Throwable) {
+                NabdLog.record(app, "صوت", "الصوت وقع: " + (t.message ?: t.javaClass.simpleName))
+                hand()
+            }
         }
         worker.isDaemon = true
         worker.name = "nabd-voice"
