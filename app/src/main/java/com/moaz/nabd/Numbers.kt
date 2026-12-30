@@ -19,6 +19,10 @@ object Numbers {
         "تمنمية" to 800, "تسعمية" to 900, "ألف" to 1000, "الف" to 1000, "ألفين" to 2000
     )
 
+    /** «ألف» multiplies what came before it: «مية وخمسين ألف» is 150,000, not 1,150. */
+    private val THOUSAND = setOf("الف", "ألف", "الاف", "آلاف")
+    private val MILLION = setOf("مليون", "مليونين", "المليون")
+
     /** Adds up the words in the sentence: hundreds + tens + units, or null when there is none. */
     fun toInt(text: String): Int? {
         val tokens = text.split(Regex("[\\s،,.]+"))
@@ -27,6 +31,16 @@ object Numbers {
         for (raw in tokens) {
             // «مية وخمسين» arrives as one word with the و stuck to it.
             val t = raw.removePrefix("و").trim()
+            if (t in THOUSAND) {
+                seen = true
+                total = if (total == 0) 1000 else total * 1000
+                continue
+            }
+            if (t in MILLION) {
+                seen = true
+                total = if (total == 0) 1_000_000 else total * 1_000_000
+                continue
+            }
             val n = WORDS[t] ?: continue
             seen = true
             total += n

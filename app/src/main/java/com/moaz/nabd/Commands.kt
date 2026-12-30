@@ -34,6 +34,36 @@ object Notify {
         }
     }
 
+    /** A reminder with its own «أجّل» button, wired back to the same alarm. */
+    fun reminder(ctx: Context, id: Long, title: String): Notification {
+        ensure(ctx)
+        val open = PendingIntent.getActivity(
+            ctx, 0, Intent(ctx, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val later = PendingIntent.getBroadcast(
+            ctx, (id.toInt() * 31) + 7,
+            Intent(ctx, ReminderReceiver::class.java)
+                .putExtra("title", title)
+                .putExtra("id", id)
+                .putExtra("snooze", true),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            Notification.Builder(ctx, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(ctx)
+        @Suppress("DEPRECATION")
+        val action = Notification.Action.Builder(
+            android.R.drawable.ic_popup_reminder, "أجّل ١٠ دقايق", later
+        ).build()
+        return b.setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("نَبْض")
+            .setContentText(title)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .addAction(action)
+            .build()
+    }
+
     fun build(ctx: Context, title: String, text: String, ongoing: Boolean = false): Notification {
         ensure(ctx)
         val open = PendingIntent.getActivity(
@@ -56,7 +86,8 @@ object Reminders {
     fun schedule(ctx: Context, id: Long, title: String, at: Long) {
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val pi = PendingIntent.getBroadcast(
-            ctx, id.toInt(), Intent(ctx, ReminderReceiver::class.java).putExtra("title", title),
+            ctx, id.toInt(),
+            Intent(ctx, ReminderReceiver::class.java).putExtra("title", title).putExtra("id", id),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
@@ -76,11 +107,27 @@ object Reminders {
     }
 }
 
+/**
+ * The reminder, and the button that puts it off. «أجّل ١٠ دقايق» re-arms the same alarm ten
+ * minutes later instead of making him set the whole thing again by voice.
+ */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val title = intent.getStringExtra("title") ?: "تذكير من نَبْض"
+        val id = intent.getLongExtra("id", title.hashCode().toLong())
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm?.notify(title.hashCode(), Notify.build(ctx, "نَبْض", title))
+        if (intent.getBooleanExtra("snooze", false)) {
+            val at = System.currentTimeMillis() + SNOOZE_MS
+            Reminders.schedule(ctx, id, title, at)
+            nm?.notify(SNOOZE_ID, Notify.build(ctx, "نَبْض", "تمام، هفكّرك تاني بعد ١٠ دقايق"))
+            return
+        }
+        nm?.notify(id.hashCode(), Notify.reminder(ctx, id, title))
+    }
+
+    private companion object {
+        const val SNOOZE_MS = 10 * 60_000L
+        const val SNOOZE_ID = 78
     }
 }
 
@@ -188,6 +235,22 @@ class NabdBrain(
     private companion object {
         /** How long the screen gets to settle between two steps of one sentence. */
         const val SETTLE_MS = 700L
+
+        /** «الجمعة الجاية» needs the day's number in the calendar, not a name to compare. */
+        val WEEKDAYS = mapOf(
+            "الاحد" to Calendar.SUNDAY,
+            "الاتنين" to Calendar.MONDAY,
+            "التلات" to Calendar.TUESDAY,
+            "الاربع" to Calendar.WEDNESDAY,
+            "الخميس" to Calendar.THURSDAY,
+            "الجمعه" to Calendar.FRIDAY,
+            "السبت" to Calendar.SATURDAY
+        )
+    }
+
+    init {
+        // The model is told the time, what he taught the app, and how he likes to be answered.
+        runCatching { Gemini.attach(ctx) }
     }
 
     private fun digits(s: String): String = s
@@ -239,8 +302,12 @@ class NabdBrain(
         }
 
         // Reminder
-        if (Regex("فكرني|ذكرني|فكّرني|معاد|ميعاد|تذكير").containsMatchIn(text)) {
+        if (Regex("فكرني|ذكرني|فكّرني|معاد|ميعاد|تذكير|نبهني|افتكرني").containsMatchIn(text)) {
             val at = parseWhen(text)
+                ?: return CommandResult(
+                    true, "محتاج أعرف",
+                    "أفكّرك امتى؟ قول «بكرة الساعة 9» أو «بعد ساعة».", Amber
+                )
             val title = cleanReminderTitle(text)
             val id = store.addRem(title, labelFor(at), at)
             Reminders.schedule(ctx, id, title, at)
@@ -521,26 +588,86 @@ class NabdBrain(
             return CommandResult(false, "لم أفهم الأمر بدقة", "اكتب أو قول أمرك تاني", Danger)
         }
         val knows: (String) -> Boolean = { name -> name.isNotBlank() && Apps.find(ctx, name) != null }
+
+        // 0. A sentence he already corrected once means the same thing it meant then.
+        Synonyms.step(ctx, text)?.let { known ->
+            if (known.kind != Egyptian.Kind.CORRECTION) return done(perform(known), text)
+        }
         val whole = Egyptian.parse(text, knows)
 
         // 1. Talk that needs nothing but words: no model, no network, no wait.
         if (whole.spokenOnly) return smallTalk(whole)
+        if (whole.kind == Egyptian.Kind.CORRECTION) return done(handleCorrection(whole.target), text)
+        if (whole.kind == Egyptian.Kind.REPEAT) return repeatLast()
 
         // 2. Three things in one breath: three steps, in his order.
-        if (Egyptian.isMulti(text, knows)) return runPlan(text, knows)
+        if (Egyptian.isMulti(text, knows)) return done(runPlan(text, knows), text)
 
         // 3. Everything the command layer already understood, untouched.
         val one = dispatchOne(text)
-        if (one.ok) return one
+        if (one.ok) return done(one, text)
 
         // 4. The wider reading: more phrasings, half sentences, the same request five ways.
-        if (whole.known) return perform(whole)
+        if (whole.known) return done(perform(whole), text)
 
         // 5. A command it can see the shape of but not the middle: one clear question.
         Egyptian.guess(text)?.let { question ->
             return CommandResult(true, "محتاج أعرف", question, Amber)
         }
         return one
+    }
+
+    /**
+     * A finished answer is remembered as the last thing he asked, so «كررها» repeats it and a
+     * correction has something to correct. A repeat itself is not remembered, or «كرر» would
+     * only ever repeat «كرر».
+     */
+    private fun done(result: CommandResult, text: String): CommandResult {
+        if (result.ok) runCatching { store.rememberCommand(text) }
+        return result
+    }
+
+    /** «كررها»: the last thing he asked, exactly as it was, run again. */
+    private fun repeatLast(): CommandResult {
+        val last = store.lastCommand()
+        if (last.isNullOrBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أكرر إيه؟ لسه مفيش أمر اتنفّذ.", Amber)
+        }
+        val r = run(last)
+        return CommandResult(
+            r.ok, "تم التنفيذ • نفس اللي قبل كده", r.detail, r.color, r.undo
+        )
+    }
+
+    /**
+     * «لأ مش كده، قصدي بكرة»: the correction is the new command. If he only fixed the end of it,
+     * the verb from the command he is correcting is put back in front, and the sentence that
+     * finally worked is saved so the same correction is never needed twice.
+     */
+    private fun handleCorrection(rest: String): CommandResult {
+        val fixed = rest.trim()
+        val last = store.lastCommand()
+        if (fixed.isBlank() && last.isNullOrBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أصحّح إيه؟ قول الأمر الصح من الأول.", Amber)
+        }
+        val startsVerb = fixed.isNotBlank() && Egyptian.isVerb(
+            Egyptian.foldWord(fixed.split(Regex("\\s+")).first())
+        )
+        val sentence = when {
+            fixed.isBlank() -> return CommandResult(true, "محتاج أعرف", "أعمل إيه بدلها؟", Amber)
+            startsVerb -> fixed
+            last.isNullOrBlank() -> fixed
+            else -> last.trim().split(Regex("\\s+")).first() + " " + fixed
+        }
+        if (Egyptian.parse(sentence).kind == Egyptian.Kind.CORRECTION) {
+            return CommandResult(true, "محتاج أعرف", "مش فاهم التصحيح. قول الأمر الصح كامل.", Amber)
+        }
+        val r = run(sentence)
+        if (r.ok) {
+            Synonyms.save(ctx, sentence, Egyptian.parse(sentence))
+            runCatching { store.rememberCommand(sentence) }
+        }
+        return CommandResult(r.ok, if (r.ok) "اتصلّح • ${r.title}" else r.title, r.detail, r.color, r.undo)
     }
 
     /**
@@ -586,6 +713,20 @@ class NabdBrain(
         Egyptian.Kind.TIMER -> startTimer(step.original)
         Egyptian.Kind.REMIND -> addReminder(step.original)
         Egyptian.Kind.EXPENSE -> addExpense(step.original)
+        Egyptian.Kind.INCOME -> addIncomeNow(step.original)
+        Egyptian.Kind.DEBT -> addDebt(step.original)
+        Egyptian.Kind.SPEND -> spendSoFar(step.target)
+        Egyptian.Kind.MY_TASKS -> myTasks()
+        Egyptian.Kind.DONE_TASK -> finishTask(step.target)
+        Egyptian.Kind.REPEAT -> repeatLast()
+        Egyptian.Kind.CORRECTION -> handleCorrection(step.target)
+        Egyptian.Kind.TIME_NOW -> clockNow()
+        Egyptian.Kind.VOLUME_UP -> CommandResult(true, "تم التنفيذ • الصوت", Device.louder(ctx), Gold)
+        Egyptian.Kind.VOLUME_DOWN -> CommandResult(true, "تم التنفيذ • الصوت", Device.softer(ctx), Gold)
+        Egyptian.Kind.MUTE -> CommandResult(true, "تم التنفيذ • الصوت", Device.mute(ctx), Gold)
+        Egyptian.Kind.MUSIC -> CommandResult(true, "تم التنفيذ • الموسيقى", Device.media(ctx, step.target), Gold)
+        Egyptian.Kind.FLASHLIGHT ->
+            CommandResult(true, "تم التنفيذ • الكشاف", Device.torch(ctx, step.target == "on"), Gold)
         Egyptian.Kind.TASK -> addTaskNow(step.original)
         Egyptian.Kind.CALL -> placeCall(step.original)
         Egyptian.Kind.WHATSAPP -> openWhatsAppNow(step.original)
@@ -608,6 +749,7 @@ class NabdBrain(
                 want.isNotEmpty() && s.isNotEmpty() &&
                     (s.startsWith(want.take(2)) || want.startsWith(s.take(2)))
             }
+            .sortedByDescending { AppUse.count(ctx, it.pkg) }
             .take(3)
             .joinToString(" ولا ") { it.label }
         val detail = if (near.isBlank()) {
@@ -624,6 +766,7 @@ class NabdBrain(
         if (!Apps.open(ctx, app)) {
             return CommandResult(false, "مقدرتش أفتح", "لقيت ${app.label} بس مش راضي يفتح.", Danger)
         }
+        runCatching { AppUse.hit(ctx, app.pkg) }
         return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت ${app.label}", Success)
     }
 
@@ -727,7 +870,17 @@ class NabdBrain(
 
     private fun addReminder(text: String): CommandResult {
         val at = parseWhen(text)
+            ?: return CommandResult(
+                true, "محتاج أعرف",
+                "أفكّرك امتى؟ قول «بكرة الساعة 9» أو «بعد ساعة».", Amber
+            )
         val title = cleanReminderTitle(text)
+        val twin = store.rems.firstOrNull {
+            Apps.squash(it.title) == Apps.squash(title) && kotlin.math.abs(it.at - at) < 60_000L
+        }
+        if (twin != null) {
+            return CommandResult(true, "تم التنفيذ • تذكير", "التذكير ده موجود أصلاً — ${twin.timeLabel}", Amber)
+        }
         val id = store.addRem(title, labelFor(at), at)
         Reminders.schedule(ctx, id, title, at)
         return CommandResult(true, "تم التنفيذ • تذكير", "تذكير: $title — ${labelFor(at)}", Amber, undo = {
@@ -774,6 +927,87 @@ class NabdBrain(
         } else {
             CommandResult(false, "لم أفهم الأمر بدقة", "واتساب مش متثبت على الجهاز", Danger)
         }
+    }
+
+    private fun clockNow(): CommandResult = CommandResult(true, "نَبْض", Gemini.clock(), GoldLight)
+
+    /** Money in: its own row, and the balance moves the right way. */
+    private fun addIncomeNow(text: String): CommandResult {
+        val amount = parseAmount(text)
+            ?: return CommandResult(true, "محتاج أعرف", "قبضت كام؟ قول مثلاً: قبضت 5000 مرتب.", Amber)
+        val note = text.replace(Regex("قبضت|كسبت|استلمت|دخلني|مرتب|المرتب|راتب|جنيه|ج\\.م|\\d+"), " ")
+            .replace(Regex("\\s+"), " ").trim().ifEmpty { "دخل" }
+        val id = store.addIncome(amount, note, "دخل")
+        return CommandResult(true, "تم التنفيذ • دخل", "دخل $amount ج.م — $note", Success, undo = {
+            store.delete("tx", id)
+        })
+    }
+
+    /** What he owes or is owed: a task with the number in it, so it shows up until it is settled. */
+    private fun addDebt(text: String): CommandResult {
+        val amount = parseAmount(text)
+        val who = text.replace(Regex("استلفت|سلفت|مديون|عليا|لي|عند|دين|قرض|فلوس|جنيه|\\d+"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val mine = Regex("لي عند|عندي لي|مستحق لي").containsMatchIn(text)
+        val title = when {
+            amount != null && who.isNotBlank() && mine -> "لي عند $who: $amount ج.م"
+            amount != null && who.isNotBlank() -> "عليا لـ $who: $amount ج.م"
+            amount != null -> "دين: $amount ج.م"
+            else -> text.trim()
+        }
+        val id = store.addTask(title, false)
+        return CommandResult(true, "تم التنفيذ • دين", title, Amber, undo = {
+            store.delete("task", id)
+        })
+    }
+
+    /** «صرفت كام النهاردة؟»: the rows themselves, not an estimate. */
+    private fun spendSoFar(whenPart: String): CommandResult {
+        val cal = Calendar.getInstance()
+        val from = when (whenPart) {
+            "اليوم" -> {
+                cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            "الشهر" -> {
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0)
+                cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+                cal.timeInMillis
+            }
+            else -> 0L
+        }
+        val spent = store.spentSince(from)
+        val label = when (whenPart) {
+            "اليوم" -> "النهاردة"
+            "الشهر" -> "الشهر ده"
+            else -> "من الأول خالص"
+        }
+        val income = store.income
+        val tail = if (income > 0) "، والمتبقي معاك ${store.balance} ج.م" else ""
+        return CommandResult(true, "تم التنفيذ • مصاريف", "صرفت $label: $spent ج.م$tail", Gold)
+    }
+
+    private fun myTasks(): CommandResult {
+        val open = store.tasks.filter { !it.done }
+        if (open.isEmpty()) return CommandResult(true, "تم التنفيذ • مهام", "مفيش مهام مفتوحة", Success)
+        val said = open.take(5).joinToString("، ") { (if (it.high) "• " else "") + it.title }
+        return CommandResult(true, "تم التنفيذ • مهام", "عندك ${open.size} مهمة: $said", Gold)
+    }
+
+    /** «خلصت مهمة كذا»: the same tick he would press on the home screen. */
+    private fun finishTask(spoken: String): CommandResult {
+        val hit = store.completeTask(spoken)
+            ?: return CommandResult(
+                true, "محتاج أعرف",
+                "مش لاقي مهمة اسمها «$spoken». عندك: " +
+                    (store.tasks.filter { !it.done }.take(3).joinToString("، ") { it.title }.ifEmpty { "مفيش مهام" }),
+                Amber
+            )
+        return CommandResult(true, "تم التنفيذ • مهمة", "خلصت: ${hit.title}", Success, undo = {
+            store.toggleTask(hit.id)
+        })
     }
 
     // ---- the phone's own state -------------------------------------------
@@ -868,8 +1102,15 @@ class NabdBrain(
         Regex("(\\d+)\\s*(دقيقة|دقايق|دقائق|د)").find(text)?.let { return it.groupValues[1].toInt() * 60 }
         Regex("(\\d+)\\s*(ثانية|ثواني|ث)").find(text)?.let { return it.groupValues[1].toInt() }
         Regex("(\\d+)\\s*(ساعة|ساعات|س)").find(text)?.let { return it.groupValues[1].toInt() * 3600 }
-        if (text.contains("نص ساعة")) return 30 * 60
-        if (text.contains("ربع ساعة")) return 15 * 60
+        if (text.contains("نص ساعة") || text.contains("نص ساعه")) return 30 * 60
+        if (text.contains("ربع ساعة") || text.contains("ربع ساعه")) return 15 * 60
+        // «ساعة ونص» 90، «ساعة وربع» 75، «ساعة إلا ربع» 45: the hour and the bit he adds to it.
+        if (text.contains("ساعة") || text.contains("ساعه")) {
+            if (Regex("الا ربع|إلا ربع").containsMatchIn(text)) return 45 * 60
+            if (Regex("ونص|و نص").containsMatchIn(text)) return 90 * 60
+            if (Regex("وربع|و ربع").containsMatchIn(text)) return 75 * 60
+            if (!Regex("\\d").containsMatchIn(text)) return 60 * 60
+        }
         wordsNumber(text)?.let { n -> return if (text.contains("ساعة")) n * 3600 else n * 60 }
         Regex("(\\d+)").find(text)?.let { return it.groupValues[1].toInt() * 60 }
         return null
@@ -890,24 +1131,77 @@ class NabdBrain(
         else -> "عام"
     }
 
-    private fun parseWhen(text: String): Long {
-        val cal = Calendar.getInstance()
+    /**
+     * When he means, or null when he did not say. A reminder he did not put a time on is a
+     * question, not nine in the morning: guessing the hour is how a reminder becomes noise.
+     */
+    private fun parseWhen(text: String): Long? {
         val now = System.currentTimeMillis()
-        // «بعد ساعة» and «بعد ربع ساعة» are relative to now, not to nine in the morning.
-        if (text.contains("بعد")) {
-            val n = Numbers.toInt(text) ?: 0
-            val minutes = when {
-                text.contains("نص ساعة") -> 30
-                text.contains("ربع ساعة") -> 15
-                text.contains("ساعة") -> if (n > 0) n * 60 else 60
-                text.contains("دقيقة") || text.contains("دقيقه") -> if (n > 0) n else 1
-                else -> 0
-            }
-            if (minutes > 0) return now + minutes * 60_000L
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        val folded = Apps.norm(text)
+
+        // «بعد ساعة» و«بعد ربع ساعة»: a length of time from now, not a clock reading.
+        if (folded.contains("بعد") && !folded.contains("بعد بكره")) {
+            val minutes = parseDuration(text)?.let { it / 60 }
+            if (minutes != null && minutes > 0) return now + minutes * 60_000L
         }
-        var dayOffset = 0
-        if (text.contains("بعد بكرة")) dayOffset = 2 else if (text.contains("بكرة")) dayOffset = 1
-        var hour = 9
+
+        val clock = hourAndMinute(text)
+        val dayOffset = when {
+            folded.contains("بعد بكره") -> 2
+            folded.contains("بكره") -> 1
+            folded.contains("النهارده") || folded.contains("اليوم") -> 0
+            else -> 0
+        }
+        val weekday = WEEKDAYS.entries.firstOrNull { folded.contains(it.key) }?.value ?: -1
+        val monthEnd = folded.contains("اخر الشهر") || folded.contains("نهايه الشهر")
+        val nextWeek = folded.contains("الاسبوع الجاي") || folded.contains("الاسبوع القادم") ||
+            folded.contains("اسبوع الجاي")
+
+        // A day with no time is still a question, and so is a time with no day only when
+        // nothing else was said at all.
+        val hour = clock ?: return null
+
+        if (weekday >= 0) {
+            cal.add(Calendar.DAY_OF_YEAR, dayOffset)
+            var guard = 0
+            while (cal.get(Calendar.DAY_OF_WEEK) != weekday && guard < 8) {
+                cal.add(Calendar.DAY_OF_YEAR, 1)
+                guard++
+            }
+            cal.set(Calendar.HOUR_OF_DAY, hour.first)
+            cal.set(Calendar.MINUTE, hour.second)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            if (cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 7)
+            return cal.timeInMillis
+        }
+        if (monthEnd) {
+            cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+            cal.set(Calendar.HOUR_OF_DAY, hour.first)
+            cal.set(Calendar.MINUTE, hour.second)
+            cal.set(Calendar.SECOND, 0)
+            cal.set(Calendar.MILLISECOND, 0)
+            if (cal.timeInMillis <= now) {
+                cal.add(Calendar.MONTH, 1)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+            }
+            return cal.timeInMillis
+        }
+        if (nextWeek) cal.add(Calendar.DAY_OF_YEAR, 7)
+        cal.add(Calendar.DAY_OF_YEAR, dayOffset)
+        cal.set(Calendar.HOUR_OF_DAY, hour.first)
+        cal.set(Calendar.MINUTE, hour.second)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        if (dayOffset == 0 && !nextWeek && cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 1)
+        return cal.timeInMillis
+    }
+
+    /** The hour and the minute he said, or null when he did not say one. */
+    private fun hourAndMinute(text: String): Pair<Int, Int>? {
+        var hour = -1
         var minute = 0
         Regex("الساعة\\s*(\\d{1,2})(?::(\\d{1,2}))?").find(text)?.let {
             hour = it.groupValues[1].toInt()
@@ -915,17 +1209,18 @@ class NabdBrain(
         } ?: Regex("(\\d{1,2}):(\\d{2})").find(text)?.let {
             hour = it.groupValues[1].toInt()
             minute = it.groupValues[2].toInt()
+        } ?: Regex("(?:الساعة|الساعه)\\s*(\\d{1,2})").find(text)?.let {
+            hour = it.groupValues[1].toInt()
         }
-        if (Regex("بالليل|مساء|م$|العصر|المغرب").containsMatchIn(text) && hour < 12) hour += 12
+        if (hour < 0) return null
+        if (Regex("بالليل|مساء|العصر|المغرب|بعد الضهر").containsMatchIn(text) && hour < 12) hour += 12
         if (Regex("الصبح|صباح|الفجر").containsMatchIn(text) && hour == 12) hour = 0
-        cal.timeInMillis = now
-        cal.set(Calendar.HOUR_OF_DAY, hour)
-        cal.set(Calendar.MINUTE, minute)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        cal.add(Calendar.DAY_OF_YEAR, dayOffset)
-        if (dayOffset == 0 && cal.timeInMillis <= now) cal.add(Calendar.DAY_OF_YEAR, 1)
-        return cal.timeInMillis
+        if (Regex("ونص|و نص").containsMatchIn(text) && hour >= 0) minute = 30
+        if (Regex("الا ربع|إلا ربع").containsMatchIn(text) && hour >= 0) {
+            hour = if (hour == 0) 23 else hour - 1
+            minute = 45
+        }
+        return hour.coerceIn(0, 23) to minute.coerceIn(0, 59)
     }
 
     private fun labelFor(at: Long): String {

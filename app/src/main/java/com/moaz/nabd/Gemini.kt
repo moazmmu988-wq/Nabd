@@ -41,8 +41,88 @@ object Gemini {
 
     class ApiError(val userMessage: String, val code: Int) : Exception(userMessage)
 
+    /** The standing instruction plus what is true right now: the clock, his lessons, his taste. */
+    private fun systemNow(): String {
+        val extra = listOf(clock(), learned(), preferences()).filter { it.isNotBlank() }
+        return if (extra.isEmpty()) SYSTEM else SYSTEM + "\n" + extra.joinToString("\n")
+    }
+
     private const val CACHE_MAX = 40
     private const val CACHE_TTL_MS = 10 * 60_000L
+    private const val MEMORY_TURNS = 10
+
+    /**
+     * The app itself, so the model can be told the time, what he taught the app, and how he
+     * likes to be answered. Set once by the command layer; nothing here needs the caller to
+     * carry it through.
+     */
+    @Volatile private var app: Context? = null
+
+    fun attach(ctx: Context) {
+        app = ctx.applicationContext
+    }
+
+    /** The last few things he asked and what it said: «طب وليه؟» needs the turn before it. */
+    private val turns = ArrayList<Pair<String, String>>()
+
+    @Synchronized
+    private fun history(): List<Pair<String, String>> = turns.toList()
+
+    @Synchronized
+    private fun rememberTurn(question: String, answer: String) {
+        turns.add(question to answer)
+        while (turns.size > MEMORY_TURNS) turns.removeAt(0)
+    }
+
+    @Synchronized
+    fun forgetTurns() {
+        turns.clear()
+    }
+
+    private fun weekday(d: Int): String = when (d) {
+        java.util.Calendar.SUNDAY -> "الأحد"
+        java.util.Calendar.MONDAY -> "الاتنين"
+        java.util.Calendar.TUESDAY -> "التلاتا"
+        java.util.Calendar.WEDNESDAY -> "الأربعا"
+        java.util.Calendar.THURSDAY -> "الخميس"
+        java.util.Calendar.FRIDAY -> "الجمعة"
+        else -> "السبت"
+    }
+
+    /**
+     * The day and the hour, in his own timezone, on every single call. Without this «كام الساعة»
+     * and «بكرة ولا النهاردة» were guesses made from whatever the model remembered of its own.
+     */
+    fun clock(now: Long = System.currentTimeMillis()): String {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = now }
+        val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val m = cal.get(java.util.Calendar.MINUTE)
+        val suffix = if (h < 12) "الصبح" else if (h < 17) "بعد الضهر" else "بالليل"
+        return String.format(
+            java.util.Locale.US,
+            "دلوقتي: %s %d/%d/%d، الساعة %02d:%02d %s.",
+            weekday(cal.get(java.util.Calendar.DAY_OF_WEEK)),
+            cal.get(java.util.Calendar.DAY_OF_MONTH),
+            cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.YEAR),
+            h, m, suffix
+        )
+    }
+
+    /** What he taught it by hand, so the model stops suggesting things it already knows how to do. */
+    private fun learned(): String {
+        val ctx = app ?: return ""
+        val lessons = runCatching { Lessons.all(ctx) }.getOrDefault(emptyList())
+        if (lessons.isEmpty()) return ""
+        return "حاجات معاذ علّمني إياها وبتنفّذ على الشاشة: " +
+            lessons.take(20).joinToString("، ") { "«${it.command}»" } + "."
+    }
+
+    /** His own preferences, said once and kept. */
+    private fun preferences(): String {
+        val ctx = app ?: return ""
+        return runCatching { Tone.describe(ctx) }.getOrDefault("")
+    }
 
     // ---- models ----------------------------------------------------------
 
@@ -112,6 +192,7 @@ object Gemini {
         if (question != null && question.isNotEmpty()) recall(question)?.let { return it }
         val answer = generate(key, model, wav, prompt)
         if (question != null && question.isNotEmpty()) remember(question, answer)
+        rememberTurn(prompt?.trim()?.takeIf { it.isNotEmpty() } ?: "رسالة صوتية", answer)
         return answer
     }
 
@@ -157,14 +238,22 @@ object Gemini {
         } else {
             parts.put(JSONObject().put("text", prompt ?: ""))
         }
+        val contents = JSONArray()
+        for ((asked, said) in history()) {
+            contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", asked))))
+            contents.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", said))))
+        }
+        contents.put(JSONObject().put("role", "user").put("parts", parts))
         val body = JSONObject()
-            .put(
-                "contents",
-                JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
-            )
+            .put("contents", contents)
             .put(
                 "systemInstruction",
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM)))
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(
+                        JSONObject().put("text", systemNow())
+                    )
+                )
             )
             .put(
                 "generationConfig",

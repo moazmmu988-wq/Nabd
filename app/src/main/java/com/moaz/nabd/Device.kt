@@ -3,7 +3,9 @@ package com.moaz.nabd
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.view.KeyEvent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
@@ -63,4 +65,61 @@ object Device {
 
     /** Everything at once, for «إيه حالة الفون». */
     fun state(ctx: Context): String = battery(ctx) + "، " + net(ctx) + "، " + volume(ctx)
+
+    // ---- the switches he asks for by voice ----
+
+    private fun music(ctx: Context): AudioManager? = ctx.getSystemService(AudioManager::class.java)
+
+    /** One press of the volume key, in software: the phone's own step, not a number I made up. */
+    private fun stepVolume(ctx: Context, up: Boolean): String {
+        val am = music(ctx) ?: return "مش عارف أوصل للصوت"
+        val dir = if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI) }
+        return volume(ctx)
+    }
+
+    fun louder(ctx: Context): String = stepVolume(ctx, true)
+    fun softer(ctx: Context): String = stepVolume(ctx, false)
+
+    fun mute(ctx: Context): String {
+        val am = music(ctx) ?: return "مش عارف أوصل للصوت"
+        val ok = runCatching {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+        }.isSuccess
+        return if (ok) "كتمت الصوت" else "مقدرتش أكتم الصوت"
+    }
+
+    /** Play, pause, next, previous: the same keys the headset sends. */
+    fun media(ctx: Context, what: String): String {
+        val am = music(ctx) ?: return "مش عارف أوصل للموسيقى"
+        val key = when (what) {
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY
+        }
+        val sent = runCatching {
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }.isSuccess
+        val said = when (what) {
+            "pause" -> "وقفت الموسيقى"
+            "next" -> "اللي بعدها"
+            "previous" -> "اللي قبلها"
+            else -> "شغلت الموسيقى"
+        }
+        return if (sent) said else "مقدرتش أوصل للموسيقى"
+    }
+
+    /** The flashlight, through the camera service the system already runs. */
+    fun torch(ctx: Context, on: Boolean): String {
+        val cm = ctx.getSystemService(CameraManager::class.java) ?: return "مفيش كشاف على الجهاز"
+        val id = runCatching { cm.cameraIdList.firstOrNull { it.isNotEmpty() } }.getOrNull()
+            ?: return "مفيش كاميرا أفتح منها الكشاف"
+        return runCatching {
+            cm.setTorchMode(id, on)
+            if (on) "شغلت الكشاف" else "قفلت الكشاف"
+        }.getOrElse { "مقدرتش أفتح الكشاف" }
+    }
+
 }

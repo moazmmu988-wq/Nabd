@@ -15,8 +15,10 @@ object Egyptian {
     /** Everything نَبْض can do without asking a model. */
     enum class Kind {
         OPEN_APP, OPEN_SCREEN, TAP, TYPE, SCROLL_DOWN, SCROLL_UP, BACK, READ_SCREEN, WAIT_FOR,
-        TIMER, REMIND, EXPENSE, TASK, CALL, WHATSAPP, NOTIFS, CLEAR_NOTIFS,
+        TIMER, REMIND, EXPENSE, INCOME, DEBT, TASK, CALL, WHATSAPP, NOTIFS, CLEAR_NOTIFS,
         DEVICE, APPS, SCREENS,
+        SPEND, MY_TASKS, DONE_TASK, REPEAT, CORRECTION, TIME_NOW,
+        VOLUME_UP, VOLUME_DOWN, MUTE, MUSIC, FLASHLIGHT,
         HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
         UNKNOWN
     }
@@ -37,7 +39,7 @@ object Egyptian {
         /** A step answered with words only: no screen, no network. */
         val spokenOnly: Boolean
             get() = kind == Kind.HELLO || kind == Kind.THANKS || kind == Kind.WHO_AM_I ||
-                kind == Kind.CAPABILITY || kind == Kind.GOODBYE
+                kind == Kind.CAPABILITY || kind == Kind.GOODBYE || kind == Kind.TIME_NOW
     }
 
     // ---- folding ---------------------------------------------------------
@@ -125,6 +127,20 @@ object Egyptian {
     private val TASK_WORDS = setOf("مهمه", "تاسك", "task")
     private val TASK_STARTERS = setOf("ضيف", "ضيفلي", "ضيفلى")
     private val CALL_WORDS = setOf("اتصل", "اتصلي", "كلم", "كلمي", "رن", "اتصال", "اكلم")
+    /** Money coming in, which used to be recorded as money going out. */
+    private val INCOME_WORDS = setOf(
+        "قبضت", "كسبت", "استلمت", "دخلني", "مرتب", "المرتب", "راتب", "ايراد", "دخللي"
+    )
+    private val DEBT_WORDS = setOf("استلفت", "سلفت", "مديون", "عليا", "دين", "قرض")
+    private val SPEND_WORDS = setOf("صرفت", "دفعت", "خرج", "مصروف", "مصاريف")
+    private val DONE_WORDS = setOf("خلصت", "كملت", "انجزت", "عملت")
+    private val REPEAT_WORDS = foldedSet("كرر", "كررها", "كرري", "كررلي", "تاني", "اعملها تاني", "نفس الحاجه")
+    private val CORRECTION_WORDS = setOf("لا", "لأ", "لاء", "قصدي", "قصدت", "غلط", "مش")
+    private val LOUDER = setOf("علي", "كبر", "ارفع", "زود")
+    private val SOFTER = setOf("وطي", "صغر", "اخفض", "قلل")
+    private val SILENT = setOf("اكتم", "اسكت", "صامت", "mute")
+    private val MUSIC_WORDS = setOf("موسيقي", "اغاني", "اغنيه", "اغنية", "الاغاني", "الموسيقي")
+    private val LIGHT_WORDS = setOf("كشاف", "الكشاف", "فلاش", "النور", "التورش")
     private val WHATSAPP_WORDS = setOf("واتساب", "واتس", "whatsapp", "وتساب")
     private val SEND_WORDS = setOf("ابعت", "ابعتها", "رساله", "شات", "كلم", "اتصل")
     private val DEVICE_WORDS = setOf(
@@ -262,6 +278,68 @@ object Egyptian {
         if (c.has("اشعارات") || (c.has("جديد") && c.has("فيه", "في", "ايه"))) {
             val clear = c.has("اقفل", "امسح", "شيل", "مسح", "قفل", "امسحي")
             return Step(if (clear) Kind.CLEAR_NOTIFS else Kind.NOTIFS, original = clause)
+        }
+
+        // ---- a correction: «لأ مش كده»، «قصدي بكرة» ----
+        if (c.startsWith(*CORRECTION_WORDS.toTypedArray()) ||
+            c.hasPhrase("مش كده", "مش كدا", "قصدي", "قصدت")
+        ) {
+            return Step(Kind.CORRECTION, target = c.restFrom(1), original = clause)
+        }
+
+        // ---- what time it is, and what he already spent ----
+        if (c.hasPhrase(
+                "كام ساعه", "ساعه كام", "وقت كام", "ايه التاريخ", "تاريخ النهارده", "كام التاريخ", "تاريخ اليوم"
+            )
+        ) {
+            return Step(Kind.TIME_NOW, original = clause)
+        }
+        if (c.has(*SPEND_WORDS.toTypedArray()) && c.has("كام", "قد", "بكام")) {
+            val whenPart = when {
+                c.has("نهارده", "يوم") -> "اليوم"
+                c.has("شهر") -> "الشهر"
+                else -> "الكل"
+            }
+            return Step(Kind.SPEND, target = whenPart, original = clause)
+        }
+        if (c.has("مهامي", "مهام", "تاسكات", "مهمات") || c.hasPhrase("عندي ايه", "ورايا ايه")) {
+            return Step(Kind.MY_TASKS, original = clause)
+        }
+        if (c.startsWith(*DONE_WORDS.toTypedArray()) && c.n >= 2) {
+            return Step(Kind.DONE_TASK, target = tidy(c.restFrom(1)), original = clause)
+        }
+        if (c.joined in REPEAT_WORDS) return Step(Kind.REPEAT, original = clause)
+
+        // ---- the phone's own switches ----
+        if (c.has(*LIGHT_WORDS.toTypedArray())) {
+            val off = c.has("اقفل", "اطفي", "طفي", "اقفلي", "وقف")
+            return Step(Kind.FLASHLIGHT, target = if (off) "off" else "on", original = clause)
+        }
+        if (c.has(*MUSIC_WORDS.toTypedArray())) {
+            val what = when {
+                c.has("وقف", "اقفل", "بطل", "اسكت") -> "pause"
+                c.has("التالي", "بعدها", "غير") -> "next"
+                c.has("قبله", "رجوع") -> "previous"
+                else -> ""
+            }
+            if (what.isNotEmpty()) return Step(Kind.MUSIC, target = what, original = clause)
+        }
+        if ((c.has("صوت", "المايك") || c.hasPhrase("الصوت")) &&
+            !c.has(*ASKING.toTypedArray()) && !c.has(*OPEN_VERBS.toTypedArray())
+        ) {
+            if (c.has(*SILENT.toTypedArray())) return Step(Kind.MUTE, original = clause)
+            if (c.has(*SOFTER.toTypedArray())) return Step(Kind.VOLUME_DOWN, original = clause)
+            if (c.has(*LOUDER.toTypedArray())) return Step(Kind.VOLUME_UP, original = clause)
+        }
+
+        // ---- money in, and money owed ----
+        if (c.has(*INCOME_WORDS.toTypedArray()) &&
+            (Regex("\\d").containsMatchIn(clause) || c.has("مرتب", "راتب"))
+        ) {
+            return Step(Kind.INCOME, original = clause)
+        }
+        if (c.has(*DEBT_WORDS.toTypedArray()) && c.has("فلوس", "جنيه", "مبلغ", "عليا", "لي")) {
+            return Step(Kind.DEBT, original = clause)
         }
 
         // ---- what is on the phone ----
