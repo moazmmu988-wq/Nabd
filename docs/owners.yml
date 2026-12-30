@@ -49,6 +49,7 @@ areas:
       - app/src/main/java/com/moaz/nabd/WakeWord.kt
       - app/src/main/java/com/moaz/nabd/Speech.kt
       - app/src/main/java/com/moaz/nabd/MicGate.kt
+      - app/src/main/java/com/moaz/nabd/CommandQueue.kt
   - id: execution
     title: Seeing another app's screen and acting on it
     owner: execution
@@ -123,6 +124,7 @@ files:
   tools/hunt-tap.py: "Prints the centre of the innermost view whose content-description matches, so a hunt can tap a chip inside a card instead of the card around it."
   tools/hunt-shots.sh: "Photographs every screen of نَبْض at his phone's resolution and writes a manifest of what each shot was meant to be. It asserts nothing: the pictures are the deliverable."
   tools/tree.py: "Reads the working tree and docs/owners.yml and writes TREE.md. Standard library only, no build dependency, so it can never block the APK."
+  app/src/main/java/com/moaz/nabd/CommandQueue.kt: "What he says while a turn is still running: kept in the order he said it, at most three deep, a repeated sentence folded into one, and drained one at a time when the turn in front of it ends - so a burst of commands is answered instead of dropped in silence."
   app/src/main/java/com/moaz/nabd/MicGate.kt: "The microphone's gate, one per process: how long since the last open, how many refusals in a row, and when to stop trying. Every path that opens the recogniser asks it first, so a service restarting in a loop cannot open the microphone twenty times in an instant."
   README.md: "What نَبْض is, the APK link, the motion spec, the voice flow and the tests."
   .gitignore: "Build output, caches and local junk that must never be committed."
@@ -192,6 +194,7 @@ files:
   app/src/test/java/com/moaz/nabd/EgyptianGapsTest.kt: "The sentences it gets wrong today, pinned by name. Passes while the list is exactly right; goes red the moment one of them starts working, so the fix is written down instead of remembered."
   app/src/test/java/com/moaz/nabd/OrbHonestyTest.kt: "The orb never shows a state it is not in: the bubble only says what the orb is doing, no answer from the command before survives into the next one, and a closed microphone says it cannot hear."
   app/src/test/java/com/moaz/nabd/OrbMotionTest.kt: "The drawing by its numbers: gold while it can hear and grey when the microphone is closed, no rings leave a deaf orb, a tick draws itself in instead of being a screenshot, and a frozen frame is the frame it claims to be."
+  app/src/test/java/com/moaz/nabd/CommandQueueTest.kt: "The burst by its numbers: two commands in the same instant are both kept and answered in his order, ten do not queue for a minute, the same words twice in one breath are one command, blank hearing queues nothing, and stopping clears it."
   app/src/test/java/com/moaz/nabd/MicGateTest.kt: "The gate by its numbers: the floor between opens, the refusals counted in a row, the stop after too many, and a fresh process starting from a clean count."
   app/src/androidTest/assets/voice_test.wav: "A short spoken sample the instrumented voice tests send to Gemini."
   app/src/androidTest/java/com/moaz/nabd/OrbTest.kt: "Photographs the orb at pinned instants and checks the motion against the spec."
