@@ -57,7 +57,10 @@ class FlowTest {
     fun homeLooksLikeThePreview() {
         start()
         shot("app_home.png")
-        assertNotNull("KPI row missing", dev.findObject(By.desc("status:" + OrbState.IDLE.label)))
+        // The idle line, or the honest one of a phone that never granted the microphone.
+        val line = dev.findObject(By.desc("status:" + OrbState.IDLE.label))
+            ?: dev.findObject(By.desc("status:" + ORB_MUTED_LABEL))
+        assertNotNull("the home screen has no status line under the orb", line)
     }
 
     @Test
@@ -97,5 +100,38 @@ class FlowTest {
         assertNotNull("the timer banner never appeared", clock)
         shot("app_timer_banner.png")
         assertTrue("the timer is not counting", clock.text.contains(":"))
+    }
+
+    /**
+     * The money he says out loud, all the way to the row that is kept. «مية وخمسين ألف» has to be
+     * recorded as 150000 — not 150, and not nothing. A wrong number here is his money written
+     * down wrong, which is the one mistake an assistant cannot make quietly.
+     */
+    @Test
+    fun aSpokenBigNumberIsRecordedAsItWasSaid() {
+        start()
+        type("دفعت مية وخمسين ألف جنيه عربية")
+        val card = dev.wait(Until.findObject(By.descStartsWith("result:")), 10_000)
+        assertNotNull("no result card after the command", card)
+        shot("app_big_number.png")
+        val detail = card!!.contentDescription.orEmpty()
+        println("NABD-FLOW big number → $detail")
+        assertTrue("«مية وخمسين ألف» was not read as 150000: $detail", detail.contains("150000"))
+    }
+
+    /**
+     * A half sentence is a question, not a wrong action: «افتح» alone must come back asking what
+     * to open, instead of opening whatever it guessed first.
+     */
+    @Test
+    fun aHalfSentenceAsksWhatHeMeant() {
+        start()
+        type("افتح")
+        val card = dev.wait(Until.findObject(By.descStartsWith("result:")), 10_000)
+        assertNotNull("no result card after the half sentence", card)
+        shot("app_half_sentence.png")
+        val detail = card!!.contentDescription.orEmpty()
+        println("NABD-FLOW half sentence → $detail")
+        assertTrue("«افتح» did not come back as a question: $detail", detail.contains("أفتح إيه"))
     }
 }

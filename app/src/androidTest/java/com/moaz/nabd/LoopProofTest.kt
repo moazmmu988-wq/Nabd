@@ -5,7 +5,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import org.junit.Assert.assertEquals
+import org.junit.After
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.FixMethodOrder
@@ -13,14 +13,19 @@ import org.junit.Test
 import org.junit.runners.MethodSorters
 import org.junit.runner.RunWith
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.hypot
 
 /**
- * The proof main asked for, on the emulator, photographed step by step:
+ * The two things he reports most, measured instead of argued about:
  *
- * 1. the loop — a command finishes, the check mark shows, the orb goes back to listening, and the
- *    next command is picked up. Not described: photographed, with the orb's own state in each shot.
- * 2. the cursor — the ring travels to a real element and the tap lands on it, with the element's
- *    bounds and the tap coordinates written down so they can be compared.
+ * 1. **The loop.** A command finishes, the check mark shows, and the orb goes back to listening
+ *    on its own. How long that takes is a number, printed here and written to the phone so the CI
+ *    artifact carries it: not "it came back", but "it came back in 41 ms".
+ * 2. **The tap.** The cursor travels to a real element and the tap lands on that element's own
+ *    centre — not the middle of the screen, which is what it used to do when it could not find
+ *    the thing. The element's bounds, the point the cursor stood on, and the distance from the
+ *    screen's centre are all written down.
  *
  * What this cannot prove: the microphone. The emulator has no mic, so the recognised text is fed
  * in through the debug receiver, exactly where a real recognition result would arrive.
@@ -44,15 +49,25 @@ class LoopProofTest {
         File(files(), name).writeText(text)
     }
 
-    /** Waits for the floating orb to be in exactly this state, and says how long it took. */
-    private fun waitOrbState(state: String, timeoutMs: Long): Boolean {
+    @After
+    fun putTheVoiceBack() {
+        // The loop is measured with the voice off; the phone must be left the way it was found.
+        VoicePrefs.set(ctx, true)
+    }
+
+    /**
+     * Waits for the floating orb to be in exactly this state and says how long it took. Polled
+     * tightly: a 400 ms wait would swallow the very delay this is measuring.
+     */
+    private fun waitOrbState(state: String, timeoutMs: Long): Long? {
         val started = System.currentTimeMillis()
         while (System.currentTimeMillis() - started < timeoutMs) {
-            if (dev.wait(Until.hasObject(By.desc("overlay-orb:$state")), 400)) {
-                return true
+            if (dev.findObject(By.desc("overlay-orb:$state")) != null) {
+                return System.currentTimeMillis() - started
             }
+            Thread.sleep(25)
         }
-        return false
+        return null
     }
 
     private fun inject(text: String) {
@@ -61,21 +76,28 @@ class LoopProofTest {
         )
     }
 
+    private fun startApp() {
+        dev.executeShellCommand("am force-stop com.moaz.nabd")
+        Thread.sleep(700)
+        dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
+        assertNotNull("the app never came up", dev.wait(Until.findObject(By.descStartsWith("orb")), 25_000))
+        Thread.sleep(800)
+    }
+
     @Test
     fun a_theLoopComesBackAfterACommand() {
         // No voice in the test: the turn must come back on the command alone, not on audio.
         VoicePrefs.set(ctx, false)
         NabdLog.clear(ctx)
 
-        // The emulator's microphone kills the device, so the recogniser is held off. What is
-        // proven here is the loop: command in, answer out, back to listening, next command in.
+        startApp()
+        // The emulator's microphone kills the device, so the recogniser is held off — after the
+        // app is up, because the switch lives in the process and a force-stop would reset it.
+        // What is proven here is the loop: command in, answer out, back to listening, next
+        // command in.
         dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_NO_MIC")
-        Thread.sleep(300)
-        dev.executeShellCommand("am force-stop com.moaz.nabd")
-        Thread.sleep(800)
-        dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
-        assertNotNull("the app never came up", dev.wait(Until.findObject(By.descStartsWith("orb")), 25_000))
-        Thread.sleep(800)
+        Thread.sleep(400)
+
         val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8_000)
         assertNotNull("the outside-the-app control is missing", toggle)
         toggle.click()
@@ -87,31 +109,48 @@ class LoopProofTest {
 
         // 1) the wake word opens the microphone
         inject("يا نبض")
-        val listening = waitOrbState("LISTENING", 8_000)
+        assertNotNull(
+            "the orb never went to listening after the wake word",
+            waitOrbState("LISTENING", 8_000)
+        )
         shot("loop_2_listening.png")
-        assertTrue("the orb never went to listening after the wake word", listening)
 
         // 2) a command that needs no network: it lands, the check mark shows
+        val commandStarted = System.currentTimeMillis()
         inject("دفعت خمسين جنيه قهوة")
-        val success = waitOrbState("SUCCESS", 10_000)
+        val toSuccess = waitOrbState("SUCCESS", 10_000)
+        val successMs = System.currentTimeMillis() - commandStarted
         shot("loop_3_success.png")
-        assertTrue("the command never reached the success state", success)
+        assertNotNull("the command never reached the success state", toSuccess)
 
         // 3) the part that was broken: it must come back to listening on its own
         val backAt = System.currentTimeMillis()
         val back = waitOrbState("IDLE", 8_000)
-        val tookMs = System.currentTimeMillis() - backAt
+        val backMs = System.currentTimeMillis() - backAt
         shot("loop_4_back.png")
-        note("loop_timing.txt", "back_to_listening_ms=$tookMs")
-        assertTrue("the orb stayed on the check mark and never went back to listening", back)
+        assertNotNull("the orb stayed on the check mark and never went back to listening", back)
 
         // 4) and the loop is alive: the next wake word works too
+        val nextAt = System.currentTimeMillis()
         inject("يا نبض")
-        val second = waitOrbState("LISTENING", 8_000)
+        val next = waitOrbState("LISTENING", 8_000)
+        val nextMs = System.currentTimeMillis() - nextAt
         shot("loop_5_second_listening.png")
-        assertTrue("the loop did not pick up the next command", second)
+        assertNotNull("the loop did not pick up the next command", next)
 
+        val timing = buildString {
+            appendLine("command_to_success_ms=$successMs")
+            appendLine("success_to_listening_ms=$backMs")
+            appendLine("listening_again_ms=$nextMs")
+        }
+        note("loop_timing.txt", timing)
         note("loop_log.txt", NabdLog.all(ctx))
+        println("NABD-LOOP " + timing.trim().replace("\n", " "))
+
+        // A turn that comes back must come back promptly: with the voice off there is nothing to
+        // wait for, so anything over a second and a half means something is holding the mic shut.
+        assertTrue("the orb took ${backMs}ms to come back to listening after the answer", backMs <= 1_500)
+
         dev.executeShellCommand("am broadcast -n com.moaz.nabd/.OverlayStopReceiver -a com.moaz.nabd.OVERLAY_STOP")
     }
 
@@ -122,10 +161,7 @@ class LoopProofTest {
                 "com.moaz.nabd/com.moaz.nabd.NabdAccessibility"
         )
         dev.executeShellCommand("settings put secure accessibility_enabled 1")
-        dev.executeShellCommand("am force-stop com.moaz.nabd")
-        Thread.sleep(800)
-        dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
-        assertNotNull("the app never came up", dev.wait(Until.findObject(By.descStartsWith("orb")), 25_000))
+        startApp()
 
         var bound = false
         for (i in 0 until 30) {
@@ -145,26 +181,67 @@ class LoopProofTest {
         val b = target!!.bounds
         val wantX = (b.left + b.right) / 2
         val wantY = (b.top + b.bottom) / 2
-        note("cursor_target.txt", "element=المصاريف bounds=${b.left},${b.top},${b.right},${b.bottom} centre=$wantX,$wantY")
+        val screenW = dev.displayWidth
+        val screenH = dev.displayHeight
+        note(
+            "cursor_target.txt",
+            "element=المصاريف bounds=${b.left},${b.top},${b.right},${b.bottom} centre=$wantX,$wantY " +
+                "screen=$screenW,$screenH"
+        )
         shot("cursor_1_before.png")
+
+        // A thing that is not on the screen at all: it must say so and aim at nothing. The old
+        // cursor tapped the middle of the screen when it could not find its target.
+        NabdLog.clear(ctx)
+        val (missOk, missMsg) = NabdAccessibility.tapBlocking("كلمة مش موجودة خالص", 12_000)
+        val missTaps = NabdLog.recent(ctx).filter { it.contains("لمسة") && it.contains("عند") }
+        note("cursor_miss.txt", "ok=$missOk msg=$missMsg taps=${missTaps.size} log=" + NabdLog.all(ctx).replace("\n", " | "))
+        assertTrue("a target that is not on the screen must not be reported as tapped: $missMsg", !missOk)
+        assertTrue("it tapped somewhere anyway when it could not find the target: $missTaps", missTaps.isEmpty())
+        shot("cursor_2_miss.png")
 
         NabdLog.clear(ctx)
         val (ok, msg) = NabdAccessibility.tapBlocking("المصاريف")
         Thread.sleep(450)
-        shot("cursor_2_travelling.png")
+        shot("cursor_3_travelling.png")
         Thread.sleep(500)
-        shot("cursor_3_on_target.png")
+        shot("cursor_4_on_target.png")
         note("cursor_result.txt", "ok=$ok msg=$msg")
 
         // The tap must land: the app switches to the expenses screen only if it did.
         val landed = dev.wait(Until.findObject(By.desc("exp-total")), 8_000) != null
-        shot("cursor_4_landed.png")
+        shot("cursor_5_landed.png")
 
-        // And the coordinates written by the action must be the element's own centre.
-        val line = NabdLog.recent(ctx).firstOrNull { it.contains("لمسة") }.orEmpty()
-        note("cursor_log.txt", line)
+        // And the point it stood on must be the element's own centre, read back from the log.
+        val line = NabdLog.recent(ctx).firstOrNull { it.contains("لمسة") && it.contains("عند") }.orEmpty()
+        val at = Regex("عند\\s*(-?\\d+)\\s*,\\s*(-?\\d+)").find(line)
+        assertNotNull("the tap did not say where it landed: «$line»", at)
+        val tapX = at!!.groupValues[1].toInt()
+        val tapY = at.groupValues[2].toInt()
+        val fromCentre = hypot((tapX - screenW / 2.0), (tapY - screenH / 2.0))
+        val numbers = buildString {
+            appendLine("element_centre=$wantX,$wantY")
+            appendLine("tap=$tapX,$tapY")
+            appendLine("delta=${abs(tapX - wantX)},${abs(tapY - wantY)}")
+            appendLine("screen_centre=${screenW / 2},${screenH / 2}")
+            appendLine("distance_from_screen_centre=$fromCentre")
+            appendLine("inside_element=" + (tapX in b.left..b.right && tapY in b.top..b.bottom))
+        }
+        note("cursor_numbers.txt", numbers)
+        println("NABD-CURSOR " + numbers.trim().replace("\n", " "))
 
         assertTrue("the tap did not land on the element: $msg", landed)
-        assertTrue("the cursor was aimed somewhere other than the element: $line", line.contains("$wantX") && line.contains("$wantY"))
+        assertTrue(
+            "the cursor was aimed somewhere other than the element's centre: tap=$tapX,$tapY want=$wantX,$wantY",
+            abs(tapX - wantX) <= 2 && abs(tapY - wantY) <= 2
+        )
+        assertTrue(
+            "the tap landed outside the element's own bounds: tap=$tapX,$tapY bounds=${b.left},${b.top},${b.right},${b.bottom}",
+            tapX in b.left..b.right && tapY in b.top..b.bottom
+        )
+        assertTrue(
+            "the tap landed on the centre of the screen, which is the fallback this test exists to stop: $tapX,$tapY",
+            fromCentre > 40.0
+        )
     }
 }
