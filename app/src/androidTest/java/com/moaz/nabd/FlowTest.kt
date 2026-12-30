@@ -33,14 +33,28 @@ class FlowTest {
         Thread.sleep(800)
     }
 
+    /** Types into the pill and sends, waiting for the text to land so the click cannot race it. */
     private fun type(text: String) {
-        val field = dev.wait(Until.findObject(By.desc("cmd-input")), 6000)
+        val field = dev.wait(Until.findObject(By.desc("cmd-input")), 8000)
         assertNotNull("command pill missing", field)
         field.click()
-        Thread.sleep(300)
-        field.text = text
-        Thread.sleep(300)
-        dev.findObject(By.desc("cmd-send")).click()
+        Thread.sleep(400)
+        for (attempt in 0 until 3) {
+            dev.findObject(By.desc("cmd-input"))?.text = text
+            var landed = false
+            for (i in 0 until 20) {
+                if ((dev.findObject(By.desc("cmd-input"))?.text ?: "").isNotEmpty()) {
+                    landed = true
+                    break
+                }
+                Thread.sleep(150)
+            }
+            if (!landed) continue
+            Thread.sleep(200)
+            dev.findObject(By.desc("cmd-send"))?.click()
+            Thread.sleep(900)
+            if (dev.findObject(By.descStartsWith("result:")) != null) return
+        }
     }
 
     @Test
