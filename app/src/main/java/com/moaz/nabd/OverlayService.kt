@@ -598,6 +598,8 @@ class OverlayService : Service() {
         if (stopping) return
         if (!listenForWakeWord) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            // He reads the bubble, not the notification: the orb says the same thing it does.
+            answerWith("التعرف على الكلام مش متاح على الجهاز")
             setOrb(OrbState.ERROR)
             notify("التعرف على الكلام مش متاح على الجهاز")
             return
@@ -679,6 +681,8 @@ class OverlayService : Service() {
         override fun onError(error: Int) {
             if (stopping) return
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                // The bubble is what he reads; the notification is not where he looks first.
+                answerWith("محتاج إذن الميكروفون للدايرة")
                 setOrb(OrbState.ERROR)
                 notify("محتاج إذن الميكروفون للدايرة")
                 return
