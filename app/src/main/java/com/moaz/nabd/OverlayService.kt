@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -62,6 +63,9 @@ class OverlayService : Service() {
         /** Debug builds only: the emulator has no microphone, so the window can be proven without it. */
         @Volatile var listenForWakeWord = true
 
+        /** Only so the debug bridge can write a log line when no service is running. */
+        @Volatile private var lastCtx: android.content.Context? = null
+
         const val ACTION_STOP = "com.moaz.nabd.OVERLAY_STOP"
 
         /** The gap between two listening sessions, and the ceiling the backoff may reach. */
@@ -79,7 +83,13 @@ class OverlayService : Service() {
 
         /** Debug builds only: feeds recognised text in, exactly as the recogniser would. */
         fun inject(text: String): Boolean {
-            val s = active ?: return false
+            val s = active
+            if (s == null) {
+                // Debug bridge only. If this line is ever in the log, the words were fed in
+                // while no overlay was running, and nothing else would have said so.
+                lastCtx?.let { NabdLog.record(it, "دايرة", "كلام جه والدايرة مش شغالة: " + text) }
+                return false
+            }
             s.injectHeard(text)
             return true
         }
@@ -131,6 +141,10 @@ class OverlayService : Service() {
 
     private var rec: SpeechRecognizer? = null
     private var phase = Phase.WAKE
+
+    // ---- the microphone opens through one gate ------------------------------------------
+    private val mic = MicGate()
+    private var armSeq = 0
     private var workToken = 0
     private var watchdog: Runnable? = null
     private var misses = 0
@@ -148,6 +162,7 @@ class OverlayService : Service() {
         super.onCreate()
         running = true
         active = this
+        lastCtx = applicationContext
         store = Store(applicationContext)
         timer = TimerController(applicationContext, store)
         brain = NabdBrain(applicationContext, store, timer)
@@ -163,6 +178,7 @@ class OverlayService : Service() {
             return
         }
         appInFront = appIsInFrontNow()
+        resumed = if (appInFront) 1 else 0
         showOrb()
         runCatching { application.registerActivityLifecycleCallbacks(appLifecycle) }
         if (listenForWakeWord) main.post { listen() }
@@ -208,12 +224,26 @@ class OverlayService : Service() {
      */
     private var appInFront = false
 
+    /**
+     * How many of our own activities are resumed. A counter, not a flag: a pause that arrives
+     * without its resume (or the other way round) can only make it drift by one, never leave it
+     * stuck in "in front" while another app is on the screen - which is the failure that would
+     * hide the orb over someone else's window.
+     */
+    private var resumed = 0
+
     private val appLifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
-            if (activity.packageName == packageName) setAppInFront(true)
+            if (activity.packageName == packageName) {
+                resumed++
+                setAppInFront(true)
+            }
         }
         override fun onActivityPaused(activity: Activity) {
-            if (activity.packageName == packageName) setAppInFront(false)
+            if (activity.packageName == packageName) {
+                resumed = (resumed - 1).coerceAtLeast(0)
+                setAppInFront(resumed > 0)
+            }
         }
         override fun onActivityCreated(activity: Activity, saved: android.os.Bundle?) {}
         override fun onActivityStarted(activity: Activity) {}
@@ -230,7 +260,17 @@ class OverlayService : Service() {
 
     private fun applyOrbVisibility() {
         val row = orb?.parent as? View ?: return
-        row.visibility = if (appInFront) View.GONE else View.VISIBLE
+        val hide = appInFront && resumed > 0
+        if (hide != (row.visibility == View.GONE)) {
+            // Written down every time it changes: if the orb ever vanishes over another app, the
+            // log says which decision hid it and on what count.
+            NabdLog.record(
+                this, "دايرة",
+                if (hide) "الدوارة اتخفت: تطبيقنا في المقدمة (resumed=$resumed)"
+                else "الدوارة ظاهرة (resumed=$resumed)"
+            )
+        }
+        row.visibility = if (hide) View.GONE else View.VISIBLE
     }
 
     /** The activity may already be in front before this service registers, so ask once. */
@@ -575,21 +615,30 @@ class OverlayService : Service() {
     // ---- listening ----------------------------------------------------------
 
     /**
-     * One session at a time, and never in a hurry. The first version restarted the recogniser
-     * the instant it reported an error, so a device that answers "no match" immediately produced
-     * a microphone opening and closing several times a second, and the main thread never got a
-     * breath. Now: a single pending restart, a real gap between sessions, backoff that grows, and
-     * a pause when the recogniser keeps refusing.
+     * The one way the microphone is ever re-armed.
+     *
+     * He reported the phone opening the microphone about twenty times in one instant. Every
+     * path used to post its own re-arm - the error callback, the results callback, the turn
+     * ending, the wake word - so one failure could bounce between them with nothing holding the
+     * floor. Now every path comes through here, and here there is a floor: no start within
+     * [MicGate] of the last one, whatever was asked for, and only one pending arm at a
+     * time. A failed session can re-arm itself exactly once, after a backoff, and never from
+     * inside the callback that failed.
      */
     private fun scheduleListen(afterMs: Long) {
         if (stopping) return
+        if (mic.gaveUp) return
         pending?.let { main.removeCallbacks(it) }
+        val wait = mic.waitBefore(afterMs, SystemClock.elapsedRealtime())
+        if (wait > afterMs) {
+            NabdLog.record(this, "ميكروفون", "تأجيل فتح المايك ${wait}ms (كان مطلوب $afterMs)")
+        }
         val task = Runnable {
             pending = null
             listen()
         }
         pending = task
-        main.postDelayed(task, afterMs)
+        main.postDelayed(task, wait)
     }
 
     private fun listen() {
@@ -598,10 +647,24 @@ class OverlayService : Service() {
         if (stopping) return
         if (!listenForWakeWord) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            // He reads the bubble, not the notification: the orb says the same thing it does.
+            answerWith("التعرف على الكلام مش متاح على الجهاز")
             setOrb(OrbState.ERROR)
             notify("التعرف على الكلام مش متاح على الجهاز")
             return
         }
+        val now = SystemClock.elapsedRealtime()
+        val floor = mic.waitBefore(0L, now)
+        if (floor > 0L) {
+            // Belt and braces: the gate above should have prevented this, and if it ever does
+            // not, the microphone is not opened again - it is counted and written down.
+            NabdLog.record(this, "ميكروفون", "فتح متكرر اتمنع (فاضل ${floor}ms)")
+            scheduleListen(floor)
+            return
+        }
+        mic.onArm(now)
+        armSeq++
+        NabdLog.record(this, "ميكروفون", "فتح المايك #$armSeq")
         orb?.setMuted(false)
         val r = rec ?: SpeechRecognizer.createSpeechRecognizer(this).also {
             rec = it
@@ -614,7 +677,10 @@ class OverlayService : Service() {
     }
 
     private val recognizerListener = object : RecognitionListener {
-        override fun onReadyForSpeech(p: Bundle?) { misses = 0 }
+        override fun onReadyForSpeech(p: Bundle?) {
+            misses = 0
+            mic.onWorking()
+        }
         override fun onBeginningOfSpeech() {
             // He is talking: the orb says it is hearing him, not that it is still waiting.
             if (phase == Phase.COMMAND) setOrb(OrbState.HEARING)
@@ -679,11 +745,27 @@ class OverlayService : Service() {
         override fun onError(error: Int) {
             if (stopping) return
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                // The bubble is what he reads; the notification is not where he looks first.
+                answerWith("محتاج إذن الميكروفون للدايرة")
                 setOrb(OrbState.ERROR)
                 notify("محتاج إذن الميكروفون للدايرة")
                 return
             }
             misses++
+            val now = SystemClock.elapsedRealtime()
+            if (mic.onError(now)) {
+                // It has refused again and again. Stop opening it: he taps the circle when he
+                // wants to try again, and the app stops burning the microphone in the meantime.
+                micGaveUp = true
+                pending?.let { main.removeCallbacks(it) }
+                pending = null
+                orb?.setMuted(true)
+                answerWith("الميكروفون مش راضي يشتغل. دوس على الدايرة وأنا أحاول تاني")
+                setOrb(OrbState.LISTENING)
+                notify("الميكروفون مش راضي يشتغل. دوس على الدايرة")
+                NabdLog.record(this, "ميكروفون", "وقف المحاولة بعد $armSeq محاولات (كود $error)")
+                return
+            }
             if (misses >= PAUSE_AFTER) {
                 // The recogniser keeps refusing: stop opening the microphone for a while instead
                 // of hammering it, and let him tap the orb when he wants it.
@@ -724,6 +806,9 @@ class OverlayService : Service() {
     }
 
     private fun wakeUp() {
+        // A tap or the wake word is a deliberate act: it clears a microphone that gave up, and
+        // it is allowed to open immediately rather than wait out the floor.
+        mic.onDeliberate()
         if (phase == Phase.WORK) {
             sayBusy("يا نبض")
             return
@@ -932,10 +1017,14 @@ class OverlayService : Service() {
 
     /** Debug builds inject recognised text here, so the emulator can prove the path end to end. */
     fun injectHeard(text: String) {
+        // Debug bridge only: the log says which door the words came through, so a test that
+        // fails on the next step can be read instead of guessed at.
         if (WakeWord.matches(text)) {
             val cmd = WakeWord.command(text)
+            NabdLog.record(this, "سمع", "wake word: «$text» وأمره «$cmd» · phase=$phase")
             if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
         } else {
+            NabdLog.record(this, "سمع", "أمر: «$text» · phase=$phase")
             runCommand(text)
         }
     }
