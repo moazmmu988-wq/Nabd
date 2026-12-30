@@ -169,7 +169,9 @@ data class CommandResult(
     val title: String,
     val detail: String,
     val color: Color,
-    val undo: (() -> Unit)? = null
+    val undo: (() -> Unit)? = null,
+    /** Set when it does not know what to do: the caller asks him and learns from his tap. */
+    val learn: String? = null
 )
 
 /**
@@ -475,10 +477,28 @@ class NabdBrain(
             else CommandResult(false, "لم أفهم الأمر بدقة", "واتساب مش متثبت على الجهاز", Danger)
         }
 
-        if (text.split(Regex("\\s+")).size <= 1) {
-            return CommandResult(false, "تقصد إيه؟", "مش فاهم «$text» لوحدها. قول مثلاً: دفعت 50 جنيه قهوة، أو افتح واتساب.", Amber)
+        // Whatever is left, he may have taught it himself: do exactly what he showed once.
+        Lessons.get(ctx, text)?.let { known ->
+            if (NabdAccessibility.connected()) {
+                val (ok, msg) = NabdAccessibility.runLesson(known)
+                return CommandResult(
+                    ok, if (ok) "تم التنفيذ • من اللي علّمتني" else "مقدرتش",
+                    msg, if (ok) Success else Danger
+                )
+            }
         }
-        return CommandResult(false, "لم أفهم الأمر بدقة", "جرّب: دفعت 150 جنيه قهوة، أو فكرني بكرة الساعة 9", Danger)
+        if (text.split(Regex("\\s+")).size <= 1) {
+            return CommandResult(
+                false, "تقصد إيه؟",
+                "مش فاهم «$text» لوحدها. قول مثلاً: دفعت 50 جنيه قهوة، أو افتح واتساب.",
+                Amber, learn = text
+            )
+        }
+        return CommandResult(
+            false, "لم أفهم الأمر بدقة",
+            "جرّب: دفعت 150 جنيه قهوة، أو فكرني بكرة الساعة 9",
+            Danger, learn = text
+        )
     }
 
     // ---- parsing ---------------------------------------------------------

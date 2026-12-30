@@ -515,12 +515,39 @@ class OverlayService : Service() {
                 // No wait after the voice: it is listening again the moment it stops talking.
                 if (!stopping) backToWaiting(0L)
             }
+            res.learn?.let { startTeaching(it) }
             } catch (t: Throwable) {
                 // The orb lives in this process: an answer that fails must still give the mic back.
                 NabdLog.record(this@OverlayService, "خطأ", "الأمر وقع: " + (t.message ?: t.javaClass.simpleName))
                 backToWaiting(GAP_MS)
             }
         }
+    }
+
+    /**
+     * Teach by demonstration: it says it does not know, he presses the place himself, and the
+     * next time he says the same thing it presses that place.
+     */
+    private fun startTeaching(command: String) {
+        if (!NabdAccessibility.connected()) {
+            showBubble("مش عارف أعمل «$command». شغّل «التحكم في الفون» وأنا أتعلم منك.")
+            return
+        }
+        showBubble("مش عارف أعمل «$command».\nدوس على المكان اللي تقصده وأنا هفتكره.")
+        val asked = NabdAccessibility.learn(
+            20_000,
+            { lesson ->
+                val saved = lesson.copy(command = command)
+                Lessons.save(this, saved)
+                showBubble("حفظت: «$command» → هدوس على المكان ده المرة الجاية.")
+                notify("حفظت أمر جديد: $command")
+                NabdLog.record(this, "تعليم", Lessons.describe(saved))
+            },
+            {
+                showBubble("مفيش حاجة اتحفظت. لما تحب، قول الأمر تاني ودوس على المكان.")
+            }
+        )
+        if (!asked) showBubble("مش قادر أستنى الدوس دلوقتي. جرّب تاني.")
     }
 
     private fun ask(text: String): String? {

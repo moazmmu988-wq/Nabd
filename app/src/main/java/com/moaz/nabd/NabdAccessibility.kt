@@ -61,7 +61,87 @@ class NabdAccessibility : AccessibilityService() {
         ensureCursor()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    /** Set while it is waiting for him to show it where to press. */
+    private var learning: ((Lesson) -> Unit)? = null
+    private var learningTimer: Runnable? = null
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val e = event ?: return
+        val wait = learning ?: return
+        if (e.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
+        val node = e.source ?: return
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val pkg = e.packageName?.toString().orEmpty()
+        val lesson = Lesson(
+            command = "",
+            pkg = pkg,
+            viewId = node.viewIdResourceName.orEmpty(),
+            text = (node.text?.toString() ?: node.contentDescription?.toString()).orEmpty(),
+            left = r.left,
+            top = r.top,
+            right = r.right,
+            bottom = r.bottom,
+            learnedAt = System.currentTimeMillis()
+        )
+        learning = null
+        learningTimer?.let { main.removeCallbacks(it) }
+        learningTimer = null
+        runCatching { wait(lesson) }
+    }
+
+    /** Waits for the next tap he makes; the lesson arrives with the place he pressed. */
+    fun startLearning(timeoutMs: Long, onLesson: (Lesson) -> Unit, onTimeout: () -> Unit) {
+        learning = onLesson
+        learningTimer?.let { main.removeCallbacks(it) }
+        val t = Runnable {
+            if (learning != null) {
+                learning = null
+                runCatching { onTimeout() }
+            }
+        }
+        learningTimer = t
+        main.postDelayed(t, timeoutMs)
+    }
+
+    fun stopLearning() {
+        learning = null
+        learningTimer?.let { main.removeCallbacks(it) }
+        learningTimer = null
+    }
+
+    /** Runs a lesson: the same view id first, then the same words, then the exact spot. */
+    fun runLesson(lesson: Lesson): Pair<Boolean, String> {
+        var node: AccessibilityNodeInfo? = null
+        if (lesson.viewId.isNotBlank()) node = findByViewId(lesson.viewId)
+        if (node == null && lesson.text.isNotBlank()) node = findNode(lesson.text)
+        if (node != null) {
+            val r = Rect()
+            node.getBoundsInScreen(r)
+            val ok = runCatching {
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }.getOrDefault(false)
+            return if (ok) true to "عملت اللي اتعلمته: «${lesson.command}»"
+            else false to "لقيته بس مش قادر أدوس عليه"
+        }
+        // The spot he pressed is still the answer when the view has no name.
+        val ok = tapAt(lesson.left + (lesson.right - lesson.left) / 2, lesson.top + (lesson.bottom - lesson.top) / 2)
+        return if (ok) true to "عملت اللي اتعلمته في نفس المكان"
+        else false to "مش لاقي المكان اللي علمتني عليه"
+    }
+
+    private fun findByViewId(id: String): AccessibilityNodeInfo? {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        return runCatching { root.findAccessibilityNodeInfosByViewId(id)?.firstOrNull() }.getOrNull()
+    }
+
+    private fun tapAt(x: Int, y: Int): Boolean {
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
+            .build()
+        return runCatching { dispatchGesture(gesture, null, main) }.getOrDefault(false)
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
@@ -466,6 +546,26 @@ class NabdAccessibility : AccessibilityService() {
             }
             runCatching { latch.await(timeoutMs + 2_000, java.util.concurrent.TimeUnit.MILLISECONDS) }
             return res
+        }
+
+        /** Waits for him to show it where to press. Needs the screen control, like everything else. */
+        fun learn(timeoutMs: Long, onLesson: (Lesson) -> Unit, onTimeout: () -> Unit): Boolean {
+            val s = live ?: return false
+            s.main.post { runCatching { s.startLearning(timeoutMs, onLesson, onTimeout) } }
+            return true
+        }
+
+        fun runLesson(lesson: Lesson): Pair<Boolean, String> {
+            val s = live ?: return false to "التحكم في الفون مش متشغّل"
+            var res: Pair<Boolean, String>? = null
+            val latch = java.util.concurrent.CountDownLatch(1)
+            s.main.post {
+                runCatching { res = s.runLesson(lesson) }
+                    .onFailure { res = false to "حصل خطأ وأنا بنفّذ اللي علمتني عليه" }
+                latch.countDown()
+            }
+            runCatching { latch.await(5_000, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            return res ?: (false to "مفيش رد من التحكم")
         }
 
         fun tap(text: String, onResult: (Boolean, String) -> Unit) {
