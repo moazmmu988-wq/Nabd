@@ -25,9 +25,11 @@ import java.io.File
  *     trusted, and cannot be stopped.
  *  3. **The run ends in a state he can trust.** `SUCCESS` when the goal was reached, `ERROR` when
  *     it was not, and never left sitting in `THINKING` or `ACTING`.
- *  4. **Stop is immediate and leaves the phone where it is.** There is one control whose
- *     description is `agent-stop`; after it, no further tap lands — not the one that was already
- *     travelling, and not the next step of the plan.
+ *  4. **Stop is immediate: after it, no new action starts.** There is one control whose
+ *     description is `agent-stop`. What is *not* promised, because Android cannot do it: a gesture
+ *     already dispatched cannot be cancelled, so the tap in flight may still land. That is exactly
+ *     why the two assertions around it matter — the app in front must not change, and no new step
+ *     may begin — and why Stop has to be pressed before a step starts, not after.
  *
  * Until the port lands these fail on the first missing piece and say which piece is missing.
  * They are written to run the moment it compiles; registering them in `tools/emulator-suite.sh`
@@ -151,6 +153,7 @@ class AgentGoalTest {
         )
         val before = inFront()
         val tapsBefore = NabdLog.recent(ctx).count { it.contains("لمسة") }
+        val stepsBefore = dev.findObjects(By.descStartsWith("step:")).size
         stop!!.click()
         Thread.sleep(300)
         shot("agent_4_stopped.png")
@@ -159,19 +162,27 @@ class AgentGoalTest {
         Thread.sleep(2_500)
         val after = inFront()
         val tapsAfter = NabdLog.recent(ctx).count { it.contains("لمسة") }
+        val stepsAfter = dev.findObjects(By.descStartsWith("step:")).size
         shot("agent_5_after_stop.png")
         note(
             "agent_stop.txt",
-            "before=$before after=$after taps_before=$tapsBefore taps_after=$tapsAfter log=" +
+            "before=$before after=$after taps_before=$tapsBefore taps_after=$tapsAfter " +
+                "steps_before=$stepsBefore steps_after=$stepsAfter log=" +
                 NabdLog.all(ctx).replace("\n", " | ")
         )
-        println("NABD-AGENT-STOP before=$before after=$after taps=$tapsBefore→$tapsAfter")
+        println("NABD-AGENT-STOP before=$before after=$after taps=$tapsBefore→$tapsAfter steps=$stepsBefore→$stepsAfter")
 
         assertTrue("the phone kept moving after Stop: $before → $after", before == after)
+        // One gesture may still land: it was already dispatched, and Android cannot cancel it.
+        // A second one means a new action started after Stop, which is the promise.
         assertTrue(
-            "a tap landed after Stop ($tapsBefore → $tapsAfter): the one already travelling must " +
-                "not land either",
-            tapsAfter == tapsBefore
+            "more than one tap landed after Stop ($tapsBefore → $tapsAfter): only the gesture " +
+                "already dispatched may land, no new one may start",
+            tapsAfter - tapsBefore <= 1
+        )
+        assertTrue(
+            "a new step started after Stop ($stepsBefore → $stepsAfter steps on screen)",
+            stepsAfter <= stepsBefore
         )
 
         // And the run is over, not paused in a working state.
