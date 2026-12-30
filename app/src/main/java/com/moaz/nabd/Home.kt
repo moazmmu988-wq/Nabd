@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -170,6 +171,167 @@ fun ResultCard(result: CommandResult, onUndo: () -> Unit) {
     }
 }
 
+// ---- the log, and the commands he just gave ---------------------------------
+
+/**
+ * One line of the on-phone log, split back into the three parts `NabdLog` wrote it from:
+ * "dd/MM HH:mm:ss · kind · what happened". The brain writes a command as «the words → what came
+ * of them», so the words he actually said can be read back and run again.
+ */
+data class LogLine(val time: String, val kind: String, val body: String) {
+
+    /** The words of a command, when this line is one. Null for the screen and cursor lines. */
+    val command: String?
+        get() = if (kind in COMMAND_KINDS) body.substringBefore(" → ").trim().takeIf { it.isNotEmpty() } else null
+
+    val tone: Color
+        get() = when (kind) {
+            "تم" -> Success
+            "مرفوض", "خطأ" -> Danger
+            "لمسة", "تمرير", "بحث" -> ActionBlue
+            "مؤشر", "تعليم" -> Amber
+            "صوت", "إشعارات" -> Gold
+            else -> Muted
+        }
+}
+
+private val COMMAND_KINDS = setOf("تم", "مرفوض", "خطأ")
+
+/** Newest first, the way `NabdLog` keeps them. Nothing here leaves the phone. */
+fun readLog(ctx: android.content.Context, limit: Int = 60): List<LogLine> =
+    NabdLog.recent(ctx).take(limit).map { line ->
+        val parts = line.split(" · ", limit = 3)
+        when (parts.size) {
+            3 -> LogLine(parts[0], parts[1], parts[2])
+            2 -> LogLine(parts[0], parts[1], "")
+            else -> LogLine("", "", line)
+        }
+    }
+
+/** The last commands he gave, so the thing he just said is one press away from being said again. */
+fun recentCommands(ctx: android.content.Context, limit: Int = 3): List<LogLine> =
+    readLog(ctx, 40).mapNotNull { l -> l.command?.let { l to it } }.take(limit).map { it.first }
+
+/** The last three commands, each with the one button that matters: run it again. */
+@Composable
+fun RecentCommands(commands: List<LogLine>, onRepeat: (String) -> Unit) {
+    val items = commands.mapNotNull { l -> l.command?.let { l to it } }
+    if (items.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            Text("آخر الأوامر", style = KpiLabelStyle, modifier = Modifier.padding(bottom = 6.dp))
+            for ((line, text) in items) {
+                GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(line.tone))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text,
+                                style = BodyStyle.copy(color = Cream),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { contentDescription = "last:" + text }
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(Gold.copy(alpha = 0.16f))
+                                .clickable { onRepeat(text) }.padding(horizontal = 10.dp, vertical = 4.dp)
+                                .semantics { contentDescription = "repeat:" + text }
+                        ) { Text("كرر", style = GoldTextStyle) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The log, on a screen. `NabdLog` has been writing it since the beginning and nothing showed it,
+ * so a wrong action or a dead circle could only be guessed at. Every line is here, newest first,
+ * with what kind it was, and it can be cleared.
+ */
+@Composable
+fun LogSheet(onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        GlassCard(Modifier.fillMaxWidth()) { LogBody(onClose) }
+    }
+}
+
+/**
+ * The log's own content, with no window around it, so the same thing can be a sheet from the home
+ * screen today and a tab of its own the day someone adds the fourth tab.
+ */
+@Composable
+fun LogBody(onClose: (() -> Unit)? = null) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var bump by remember { mutableStateOf(0) }
+    var askClear by remember { mutableStateOf(false) }
+    val lines = remember(bump) { readLog(ctx) }
+    Column(Modifier.padding(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("السجل", style = ScreenTitleStyle)
+            Row {
+                MiniChip("تحديث", "log-refresh", Gold) { bump++ }
+                Spacer(Modifier.width(6.dp))
+                MiniChip(if (askClear) "متأكد؟" else "امسح", "log-clear", Danger) {
+                    if (askClear) {
+                        NabdLog.clear(ctx)
+                        askClear = false
+                        bump++
+                    } else {
+                        askClear = true
+                    }
+                }
+            }
+        }
+        Text(
+            if (lines.isEmpty()) "السجل فاضي."
+            else "آخر ${lines.size} حاجة حصلت على التليفون. مفيش حاجة بتطلع من الجهاز.",
+            style = SmallStyle
+        )
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+            for (l in lines) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Box(Modifier.padding(top = 5.dp).size(6.dp).clip(CircleShape).background(l.tone))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(l.kind + " · " + l.time, style = SmallStyle.copy(color = l.tone))
+                        Text(l.body, style = BodyStyle)
+                    }
+                }
+            }
+        }
+        if (onClose != null) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().clickable { onClose() }.padding(8.dp)
+                    .semantics { contentDescription = "log-close" },
+                contentAlignment = Alignment.Center
+            ) { Text("اقفل", style = SmallStyle) }
+        }
+    }
+}
+
+@Composable
+private fun MiniChip(label: String, desc: String, tone: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(tone.copy(alpha = 0.16f))
+            .border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .clickable { onClick() }.padding(horizontal = 10.dp, vertical = 5.dp)
+            .semantics { contentDescription = desc }
+    ) { Text(label, style = SmallStyle.copy(color = tone)) }
+}
+
 @Composable
 fun CommandPill(onSubmit: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
@@ -318,18 +480,29 @@ fun HomeTab(
     onToggleNotify: () -> Unit = {},
     frozenOrbMs: Long? = null
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var showLog by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text("نَبْض", style = TitleStyle)
                 Text(todayLabel(), style = SubStyle)
             }
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(CardDark.copy(alpha = 0.8f))
-                    .border(1.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(50))
-                    .clickable { onReplay() }.padding(horizontal = 12.dp, vertical = 6.dp)
-                    .semantics { contentDescription = "replay-intro" }
-            ) { Text("✦ عرض الدخول", style = GoldTextStyle) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(CardDark.copy(alpha = 0.8f))
+                        .border(1.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(50))
+                        .clickable { showLog = true }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "open-log" }
+                ) { Text("🗒 السجل", style = GoldTextStyle) }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(CardDark.copy(alpha = 0.8f))
+                        .border(1.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(50))
+                        .clickable { onReplay() }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "replay-intro" }
+                ) { Text("✦ عرض الدخول", style = GoldTextStyle) }
+            }
         }
 
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -389,11 +562,15 @@ fun HomeTab(
         // Nothing from the last command stays on screen while a new one is running: the card is
         // the answer to what he just asked, so it appears when there is an answer again.
         if (result != null && !orbState.inFlight) ResultCard(result, onUndo)
+        // History is a different thing from the answer: it says what he said, and it can be said
+        // again with one press.
+        RecentCommands(remember(orbState, result) { recentCommands(ctx) }, onCommand)
         CommandPill(onCommand)
         ChipRow(onCommand)
         KpiRow(store)
         Spacer(Modifier.height(110.dp))
     }
+    if (showLog) LogSheet(onClose = { showLog = false })
 }
 
 @Composable
