@@ -173,6 +173,7 @@ class OverlayService : Service() {
             return
         }
         appInFront = appIsInFrontNow()
+        resumed = if (appInFront) 1 else 0
         showOrb()
         runCatching { application.registerActivityLifecycleCallbacks(appLifecycle) }
         if (listenForWakeWord) main.post { listen() }
@@ -218,12 +219,26 @@ class OverlayService : Service() {
      */
     private var appInFront = false
 
+    /**
+     * How many of our own activities are resumed. A counter, not a flag: a pause that arrives
+     * without its resume (or the other way round) can only make it drift by one, never leave it
+     * stuck in "in front" while another app is on the screen - which is the failure that would
+     * hide the orb over someone else's window.
+     */
+    private var resumed = 0
+
     private val appLifecycle = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: Activity) {
-            if (activity.packageName == packageName) setAppInFront(true)
+            if (activity.packageName == packageName) {
+                resumed++
+                setAppInFront(true)
+            }
         }
         override fun onActivityPaused(activity: Activity) {
-            if (activity.packageName == packageName) setAppInFront(false)
+            if (activity.packageName == packageName) {
+                resumed = (resumed - 1).coerceAtLeast(0)
+                setAppInFront(resumed > 0)
+            }
         }
         override fun onActivityCreated(activity: Activity, saved: android.os.Bundle?) {}
         override fun onActivityStarted(activity: Activity) {}
@@ -240,7 +255,17 @@ class OverlayService : Service() {
 
     private fun applyOrbVisibility() {
         val row = orb?.parent as? View ?: return
-        row.visibility = if (appInFront) View.GONE else View.VISIBLE
+        val hide = appInFront && resumed > 0
+        if (hide != (row.visibility == View.GONE)) {
+            // Written down every time it changes: if the orb ever vanishes over another app, the
+            // log says which decision hid it and on what count.
+            NabdLog.record(
+                this, "دايرة",
+                if (hide) "الدوارة اتخفت: تطبيقنا في المقدمة (resumed=$resumed)"
+                else "الدوارة ظاهرة (resumed=$resumed)"
+            )
+        }
+        row.visibility = if (hide) View.GONE else View.VISIBLE
     }
 
     /** The activity may already be in front before this service registers, so ask once. */
