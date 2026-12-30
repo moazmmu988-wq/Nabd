@@ -1,0 +1,49 @@
+# Keeps TREE.md true. Separate from build.yml on purpose: nothing here can block an APK.
+name: tree
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tree-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tree:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Regenerate TREE.md
+        continue-on-error: true
+        run: |
+          python3 tools/tree.py || echo "the generator failed; TREE.md is left as it was"
+
+      - name: Commit it back
+        continue-on-error: true
+        run: |
+          git config user.name "nabd-tree"
+          git config user.email "nabd-tree@users.noreply.github.com"
+          if git diff --quiet -- TREE.md; then
+            echo "TREE.md is unchanged"
+            exit 0
+          fi
+          git add TREE.md
+          git commit -m "docs: regenerate TREE.md [skip ci]"
+          git pull --rebase --autostash || true
+          git push || echo "could not push TREE.md (main moved); the next push regenerates it"
+
+      - name: Say what happened
+        if: always()
+        run: |
+          echo "TREE.md is documentation. Whatever happened above, the app build in build.yml is unaffected."
+          git status --short TREE.md || true
