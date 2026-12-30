@@ -39,8 +39,12 @@ class OverlayMicTest {
         toggle.click()
         // The floating orb hides while نَبْض's own screen is in front, so it is looked for over
         // the launcher — which is where he would see it anyway.
-        dev.pressHome()
-        Thread.sleep(1_500)
+        for (attempt in 0 until 4) {
+            dev.pressHome()
+            Thread.sleep(700)
+            if (dev.currentPackageName != "com.moaz.nabd") break
+        }
+        Thread.sleep(600)
         assertNotNull(
             "the floating orb never appeared with the microphone open",
             dev.wait(Until.findObject(By.descStartsWith("overlay-orb:")), 15_000)

@@ -70,6 +70,22 @@ class LoopProofTest {
         return null
     }
 
+    /**
+     * Leaves نَبْض's own screen for the launcher, and waits until it has really left.
+     *
+     * The floating orb hides itself while our own activity is resumed, and the app can come back
+     * to the front for a moment after `pressHome()` — the app's own log showed «الدوارة ظاهرة
+     * (resumed=0)» and «الدوارة اتخفت: تطبيقنا في المقدمة (resumed=1)» in the same second, and
+     * that is why the orb was never on screen to be seen in the next state.
+     */
+    private fun leaveTheApp() {
+        for (attempt in 0 until 4) {
+            dev.pressHome()
+            Thread.sleep(700)
+            if (dev.currentPackageName != "com.moaz.nabd") return
+        }
+    }
+
     private fun inject(text: String) {
         dev.executeShellCommand(
             "am broadcast -a com.moaz.nabd.DEBUG_HEARD --es text \"$text\" -n com.moaz.nabd/.DebugHeardReceiver"
@@ -112,8 +128,7 @@ class LoopProofTest {
         // The floating orb hides itself while نَبْض's own screen is in front — it used to sit on
         // the header and cover «التحكم» — so the test leaves the app the way he would, and the
         // orb is looked for over the launcher, which is where it is really meant to live.
-        dev.pressHome()
-        Thread.sleep(1_500)
+        leaveTheApp()
         assertNotNull(
             "the floating orb never appeared over the launcher",
             dev.wait(Until.findObject(By.desc("overlay-orb:IDLE")), 20_000)
@@ -355,8 +370,7 @@ class LoopProofTest {
         val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8_000)
         assertNotNull("the outside-the-app control is missing", toggle)
         toggle.click()
-        dev.pressHome()
-        Thread.sleep(1_500)
+        leaveTheApp()
         assertNotNull(
             "the floating orb never appeared over the launcher",
             dev.wait(Until.findObject(By.desc("overlay-orb:IDLE")), 20_000)

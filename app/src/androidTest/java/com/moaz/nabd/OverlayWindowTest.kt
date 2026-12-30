@@ -59,8 +59,14 @@ class OverlayWindowTest {
         // Settings is deliberately not used as the second proof any more: from Android 12 an app
         // may hide windows it did not draw itself, and Settings does exactly that on API 33, so a
         // failure there says nothing about our window. The launcher does not hide it.
-        dev.pressHome()
-        Thread.sleep(1_800)
+        // The orb hides while our own screen is resumed, and the app can come back to the front
+        // for a moment after pressHome: wait until it has really left before looking for it.
+        for (attempt in 0 until 4) {
+            dev.pressHome()
+            Thread.sleep(700)
+            if (dev.currentPackageName != "com.moaz.nabd") break
+        }
+        Thread.sleep(600)
         shot("overlay_over_launcher.png")
         assertNotNull(
             "the floating orb is not drawn over the launcher",
