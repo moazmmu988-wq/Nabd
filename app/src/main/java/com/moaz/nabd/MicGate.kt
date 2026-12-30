@@ -58,6 +58,17 @@ class MicGate(private val minGapMs: Long = 1_200L, private val giveUpAfter: Int 
         return gaveUp
     }
 
+    /**
+     * A fresh start: the service has just been created, which is a deliberate act - he turned the
+     * circle on, or the app started it. The failure count goes, so a gate that gave up in an
+     * earlier life cannot leave the new one deaf with nothing to re-arm it. The floor stays, so
+     * a service being recreated in a loop still cannot open the microphone repeatedly.
+     */
+    fun onFreshStart() {
+        gaveUp = false
+        streak = 0
+    }
+
     /** He tapped the circle or said the wake word: start again now, floor included. */
     fun onDeliberate() {
         gaveUp = false
