@@ -238,10 +238,10 @@ class NabdBrain(
             val title = cleanReminderTitle(text)
             val id = store.addRem(title, labelFor(at), at)
             Reminders.schedule(ctx, id, title, at)
-            return CommandResult(true, "تم التنفيذ • تذكير", "تذكير: $title — ${labelFor(at)}", Amber) {
+            return CommandResult(true, "تم التنفيذ • تذكير", "تذكير: $title — ${labelFor(at)}", Amber, undo = {
                 store.delete("rem", id)
                 Reminders.cancel(ctx, id)
-            }
+            })
         }
 
         // Expense
@@ -252,9 +252,9 @@ class NabdBrain(
             val note = text.replace(Regex("دفعت|صرفت|اشتريت|جنيه|ج\\.م|بـ|على|في|\\d+"), " ")
                 .replace(Regex("\\s+"), " ").trim().ifEmpty { cat }
             val id = store.addTx(amount, note, cat)
-            return CommandResult(true, "تم التنفيذ • مصروف", "مصروف $amount ج.م — $cat", Danger) {
+            return CommandResult(true, "تم التنفيذ • مصروف", "مصروف $amount ج.م — $cat", Danger, undo = {
                 store.delete("tx", id)
-            }
+            })
         }
 
         // Task
@@ -263,9 +263,9 @@ class NabdBrain(
                 .replace(Regex("\\s+"), " ").trim().ifEmpty { text }
             val high = Regex("عاجل|ضروري").containsMatchIn(text)
             val id = store.addTask(title, high)
-            return CommandResult(true, "تم التنفيذ • مهمة", "مهمة: $title", Gold) {
+            return CommandResult(true, "تم التنفيذ • مهمة", "مهمة: $title", Gold, undo = {
                 store.delete("task", id)
-            }
+            })
         }
 
         // Which apps are on the phone
