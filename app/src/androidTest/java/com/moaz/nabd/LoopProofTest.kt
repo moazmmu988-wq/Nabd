@@ -79,6 +79,11 @@ class LoopProofTest {
         val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8_000)
         assertNotNull("the outside-the-app control is missing", toggle)
         toggle.click()
+        // The floating orb hides itself while نَبْض's own screen is in front - the app already
+        // draws its own orb there - so leaving the app is what makes the floating one appear.
+        Thread.sleep(1200)
+        dev.pressHome()
+        Thread.sleep(1500)
         assertNotNull(
             "the floating orb never appeared",
             dev.wait(Until.findObject(By.desc("overlay-orb:IDLE")), 20_000)
