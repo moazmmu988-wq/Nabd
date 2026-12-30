@@ -161,7 +161,17 @@ class LoopProofTest {
         val toSuccess = waitOrbState("SUCCESS", 10_000)
         val successMs = System.currentTimeMillis() - commandStarted
         shot("loop_3_success.png")
-        assertNotNull("the command never reached the success state", toSuccess)
+        if (toSuccess == null) {
+            // Read at the failure, not at the end: this is the line that says whether the command
+            // was heard, which phase it landed in, and what the brain made of it.
+            note("loop_3_command_log.txt", NabdLog.all(ctx))
+            val said = NabdLog.recent(ctx).filter { it.contains("سمع") || it.contains("تم") || it.contains("دايرة") }
+            assertNotNull(
+                "the command never reached the success state. The app's own log says: " +
+                    (if (said.isEmpty()) NabdLog.all(ctx).take(400) else said.take(5).joinToString(" ⏎ ")),
+                toSuccess
+            )
+        }
 
         // 3) the part that was broken: it must come back to listening on its own
         val backAt = System.currentTimeMillis()

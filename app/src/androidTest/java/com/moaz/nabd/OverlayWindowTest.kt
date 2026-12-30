@@ -30,6 +30,23 @@ class OverlayWindowTest {
         dev.takeScreenshot(File(files(), name))
     }
 
+    private val ctx get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    /**
+     * The app's own log, read at the moment an assertion fails rather than at the end of the run.
+     *
+     * The line that decides between the two ways the wake word can fail is
+     * «سمع · wake word: «…» وأمره «…» · phase=…»: if it is there, the words arrived and the phase
+     * is the answer; if it is not, «يا نبض» never reached `wakeUp()` — most likely mangled on the
+     * way through `am broadcast --es text` and routed as an ordinary command.
+     */
+    private fun wakeLog(): String {
+        val all = NabdLog.all(ctx)
+        File(files(), "overlay_wake_log.txt").writeText(all)
+        val heard = NabdLog.recent(ctx).filter { it.contains("سمع") || it.contains("دايرة") }
+        return if (heard.isEmpty()) all.take(400) else heard.take(5).joinToString(" ⏎ ")
+    }
+
     /** The first launch shows the splash; coming back to a live activity does not. */
     private fun startApp(expectSplash: Boolean = true) {
         dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
@@ -75,10 +92,11 @@ class OverlayWindowTest {
 
         // «يا نبض» arrives: it opens.
         dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_HEARD --es text 'يا نبض'")
-        assertNotNull(
-            "the wake word did not open the orb",
-            dev.wait(Until.findObject(By.desc("overlay-orb:LISTENING")), 8000)
-        )
+        val opened = dev.wait(Until.findObject(By.desc("overlay-orb:LISTENING")), 8000)
+        if (opened == null) {
+            // The log is written and carried in the failure: overlay_wake_log.txt has all of it.
+            assertNotNull("the wake word did not open the orb. The app's own log says: " + wakeLog(), opened)
+        }
         Thread.sleep(600)
         shot("overlay_listening.png")
 
