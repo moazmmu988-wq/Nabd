@@ -195,7 +195,21 @@ class NabdBrain(
         else -> null
     }
 
-    fun run(raw: String): CommandResult {
+    /**
+     * Nothing in a command may take the app down with it: an unexpected failure becomes an
+     * answer, because the floating orb lives in this same process and would vanish with it.
+     */
+    fun run(raw: String): CommandResult = try {
+        dispatch(raw)
+    } catch (t: Throwable) {
+        CommandResult(
+            false, "حصلت مشكلة",
+            "حصل خطأ وأنا بنفّذ الأمر، جرّب تاني أو بصيغة تانية.",
+            Danger
+        )
+    }
+
+    private fun dispatch(raw: String): CommandResult {
         val text = digits(raw.trim())
         if (text.isEmpty()) return CommandResult(false, "لم أفهم الأمر بدقة", "اكتب أو قول أمرك تاني", Danger)
 
@@ -259,7 +273,12 @@ class NabdBrain(
             if (app != null && Apps.open(ctx, app)) {
                 return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت " + app.label, Success)
             }
-            return CommandResult(false, "لم أفهم الأمر بدقة", "مش لاقي تطبيق اسمه $spoken", Danger)
+            val seen = Apps.names(ctx).size
+            return CommandResult(
+                false, "لم أفهم الأمر بدقة",
+                "مش لاقي تطبيق اسمه «$spoken». شايف $seen تطبيق على الفون.",
+                Danger
+            )
         }
 
         // ---- the screen: one step at a time ----

@@ -111,7 +111,7 @@ class NabdSession(
         status = OrbState.THINKING.label
         scope.launch {
             delay(280)
-            val res = withContext(Dispatchers.IO) { brain.run(text) }
+            val res = withContext(Dispatchers.IO) { runCatching { brain.run(text) }.getOrElse { CommandResult(false, "حصلت مشكلة", "مقدرتش أنفّذ الأمر", Danger) } }
             if (res.ok) {
                 result = res
                 orbState = OrbState.SUCCESS

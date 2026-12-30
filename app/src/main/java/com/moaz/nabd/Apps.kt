@@ -89,7 +89,11 @@ object Apps {
         return kept.joinToString(" ").lowercase()
     }
 
-    private fun squash(s: String) = norm(s).replace(" ", "")
+    private fun squash(s: String): String {
+        val n = norm(s).replace(" ", "")
+        // «الكاميرا» and «كاميرا» are the same app to him.
+        return if (n.length > 4 && n.startsWith("ال")) n.substring(2) else n
+    }
 
     /** The app he meant, or null. */
     fun find(ctx: Context, spoken: String): App? {

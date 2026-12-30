@@ -387,7 +387,7 @@ class OverlayService : Service() {
         runCatching { rec?.cancel() }
         setOrb(OrbState.THINKING)
         scope.launch {
-            val res = withContext(Dispatchers.IO) { brain.run(text) }
+            val res = withContext(Dispatchers.IO) { runCatching { brain.run(text) }.getOrElse { CommandResult(false, "حصلت مشكلة", "مقدرتش أنفّذ الأمر", Danger) } }
             var spoken = res.detail
             if (res.ok) {
                 setOrb(OrbState.SUCCESS)
