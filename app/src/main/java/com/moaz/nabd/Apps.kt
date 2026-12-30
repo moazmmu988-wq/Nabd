@@ -174,6 +174,24 @@ object Apps {
         return runCatching { ctx.startActivity(i) }.isSuccess
     }
 
+    /** The apps he opens most, as labels, for the home screen. Empty until there is a count. */
+    fun mostUsed(ctx: Context, limit: Int = 5): List<String> = mostUsedApps(ctx, limit).map { it.label }
+
+    /** The same list with their packages, for anything that needs to open them. */
+    fun mostUsedApps(ctx: Context, limit: Int = 5): List<App> {
+        if (limit <= 0) return emptyList()
+        val ranked = runCatching { AppUse.ranked(ctx) }.getOrDefault(emptyList())
+        if (ranked.isEmpty()) return emptyList()
+        val installed = all(ctx).associateBy { it.pkg }
+        val out = ArrayList<App>()
+        for ((pkg, _) in ranked) {
+            val app = installed[pkg] ?: launchable(ctx, pkg) ?: continue
+            out.add(app)
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
     /** Only what he can launch, for the list he asked to see. */
     fun names(ctx: Context): List<String> = all(ctx).map { it.label }
 }

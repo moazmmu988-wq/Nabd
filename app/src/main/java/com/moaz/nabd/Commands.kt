@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.moaz.nabd.Egyptian.Kind
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
@@ -131,8 +132,42 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 }
 
-/** The countdown: persisted so it survives a restart, an exact alarm at the end, a live notification. */
+/** One timer, the way the home screen draws it. */
+data class NabdTimer(
+    val id: Long,
+    val label: String,
+    val remaining: Int,
+    val total: Int,
+    val paused: Boolean,
+    val running: Boolean
+)
+
+/**
+ * أكتر من مؤقت في نفس الوقت، كل واحد باسمه.
+ *
+ * It used to be one timer: a second one silently killed the first, so «تايمر ٥ دقايق للشاي» then
+ * «تايمر ٢٠ دقيقة للفرن» left only the oven. Now each has its own id, its own name, its own end,
+ * and the notification says which one finished. The seven names the home card already uses still
+ * work and point at the timer on show, so nothing on that screen had to change to keep drawing.
+ */
 class TimerController(private val ctx: Context, private val store: Store) {
+
+    private class Entry(
+        val id: Long,
+        val label: String,
+        val total: Int,
+        var endAt: Long,
+        var remaining: Int,
+        var paused: Boolean
+    )
+
+    private val entries = ArrayList<Entry>()
+
+    /** The list itself, for a screen that wants to draw every timer. */
+    var timers by mutableStateOf<List<NabdTimer>>(emptyList())
+        private set
+
+    // ---- the single card: the timer on show ----
     var total by mutableStateOf(0)
         private set
     var remaining by mutableStateOf(0)
@@ -144,70 +179,154 @@ class TimerController(private val ctx: Context, private val store: Store) {
     var running by mutableStateOf(false)
         private set
 
-    private var endAt = 0L
-
     init {
-        val saved = store.loadTimer()
-        if (saved != null) {
-            total = saved.optInt("total")
-            label = saved.optString("label", "مؤقت نَبْض")
-            paused = saved.optBoolean("paused")
-            remaining = saved.optInt("remaining")
-            endAt = saved.optLong("endAt")
-            running = if (paused) true else endAt > System.currentTimeMillis()
-            if (!paused && endAt > 0) remaining = ((endAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0)
-        }
+        load()
     }
 
-    fun start(secs: Int, name: String) {
-        total = secs
-        remaining = secs
-        label = name
-        paused = false
-        running = true
-        endAt = System.currentTimeMillis() + secs * 1000L
+    /** A new timer. The ones already running keep running. */
+    fun start(secs: Int, name: String): Long {
+        val id = System.currentTimeMillis() + entries.size
+        entries.add(Entry(id, name, secs, System.currentTimeMillis() + secs * 1000L, secs, false))
         persist()
+        refresh()
         runCatching { TimerService.start(ctx) }
+        return id
+    }
+
+    fun pause(id: Long) {
+        val e = entries.firstOrNull { it.id == id } ?: return
+        if (e.paused) return
+        e.remaining = left(e)
+        e.paused = true
+        persist()
+        refresh()
+    }
+
+    fun resume(id: Long) {
+        val e = entries.firstOrNull { it.id == id } ?: return
+        if (!e.paused) return
+        e.endAt = System.currentTimeMillis() + e.remaining * 1000L
+        e.paused = false
+        persist()
+        refresh()
+        runCatching { TimerService.start(ctx) }
+    }
+
+    fun cancel(id: Long) {
+        entries.removeAll { it.id == id }
+        persist()
+        refresh()
+        if (entries.isEmpty()) runCatching { TimerService.stop(ctx) }
     }
 
     fun tick() {
-        if (!running || paused) return
-        remaining = ((endAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0)
-        if (remaining == 0) {
-            running = false
-            store.saveTimer(null)
-            runCatching { TimerService.stop(ctx) }
-            val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm?.notify(77, Notify.build(ctx, "نَبْض", "$label خلص"))
+        if (entries.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val finished = ArrayList<Entry>()
+        for (e in entries) {
+            if (e.paused) continue
+            val rest = ((e.endAt - now) / 1000).toInt().coerceAtLeast(0)
+            e.remaining = rest
+            if (rest == 0) finished.add(e)
         }
+        if (finished.isNotEmpty()) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            for (e in finished) {
+                nm?.notify(e.id.toInt(), Notify.build(ctx, "نَبْض", e.label + " خلص"))
+                entries.remove(e)
+            }
+            persist()
+            if (entries.isEmpty()) runCatching { TimerService.stop(ctx) }
+        }
+        refresh()
     }
 
+    // ---- the seven names the existing card uses: whichever timer is on show ----
+
+    private fun shown(): NabdTimer? = timers.firstOrNull { it.running } ?: timers.firstOrNull()
+
     fun togglePause() {
-        if (!running) return
-        paused = !paused
-        if (paused) {
-            remaining = ((endAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0)
-        } else {
-            endAt = System.currentTimeMillis() + remaining * 1000L
-        }
-        persist()
-        runCatching { TimerService.start(ctx) }
+        val s = shown() ?: return
+        if (s.paused) resume(s.id) else pause(s.id)
     }
 
     fun cancel() {
-        running = false
-        paused = false
-        remaining = 0
-        store.saveTimer(null)
-        runCatching { TimerService.stop(ctx) }
+        val s = shown() ?: return
+        cancel(s.id)
+    }
+
+    private fun left(e: Entry): Int =
+        ((e.endAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0)
+
+    private fun refresh() {
+        val list = entries.map { e ->
+            NabdTimer(
+                e.id, e.label,
+                if (e.paused) e.remaining else left(e),
+                e.total, e.paused, !e.paused
+            )
+        }.sortedWith(compareBy<NabdTimer> { if (it.running) 0 else 1 }.thenBy { it.remaining })
+        timers = list
+        val show = list.firstOrNull { it.running } ?: list.firstOrNull()
+        if (show == null) {
+            total = 0
+            remaining = 0
+            paused = false
+            running = false
+            label = "مؤقت نَبْض"
+        } else {
+            total = show.total
+            remaining = show.remaining
+            paused = show.paused
+            running = true
+            label = show.label
+        }
     }
 
     private fun persist() {
-        store.saveTimer(
-            JSONObject()
-                .put("total", total).put("remaining", remaining).put("paused", paused)
-                .put("label", label).put("endAt", endAt).toString()
-        )
+        val arr = JSONArray()
+        for (e in entries) {
+            arr.put(
+                JSONObject()
+                    .put("id", e.id).put("label", e.label).put("total", e.total)
+                    .put("endAt", e.endAt).put("remaining", e.remaining).put("paused", e.paused)
+            )
+        }
+        store.saveTimer(JSONObject().put("list", arr).toString())
+    }
+
+    private fun load() {
+        val raw = runCatching { store.loadTimer() }.getOrNull() ?: return
+        val arr = raw.optJSONArray("list")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val e = Entry(
+                    o.optLong("id", i.toLong()),
+                    o.optString("label", "مؤقت نَبْض"),
+                    o.optInt("total"),
+                    o.optLong("endAt"),
+                    o.optInt("remaining"),
+                    o.optBoolean("paused")
+                )
+                if (!e.paused) {
+                    e.remaining = left(e)
+                    // It finished while the app was closed: nothing to count down.
+                    if (e.remaining == 0) continue
+                }
+                entries.add(e)
+            }
+        } else if (raw.has("total")) {
+            // The single-timer shape written by the version before this one.
+            entries.add(
+                Entry(
+                    1L, raw.optString("label", "مؤقت نَبْض"), raw.optInt("total"),
+                    raw.optLong("endAt"), raw.optInt("remaining"), raw.optBoolean("paused")
+                )
+            )
+        }
+        refresh()
+        if (entries.any { !it.paused }) runCatching { TimerService.start(ctx) }
     }
 }
 

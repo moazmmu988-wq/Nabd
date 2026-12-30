@@ -350,6 +350,17 @@ object AppUse {
 
     fun count(ctx: Context, pkg: String): Int = read(ctx).optInt(pkg)
 
+    /** Most opened first, and nothing at all until he has opened something through نَبْض. */
+    fun ranked(ctx: Context): List<Pair<String, Int>> {
+        val o = read(ctx)
+        val out = ArrayList<Pair<String, Int>>()
+        for (k in o.keys()) {
+            val n = o.optInt(k)
+            if (n > 0) out.add(k to n)
+        }
+        return out.sortedByDescending { it.second }
+    }
+
     fun clear(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, "{}").apply()
     }
