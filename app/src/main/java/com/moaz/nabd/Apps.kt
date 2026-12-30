@@ -51,23 +51,35 @@ object Apps {
     private val ALIASES = mapOf(
         "واتساب" to "com.whatsapp", "واتس" to "com.whatsapp", "whatsapp" to "com.whatsapp",
         "يوتيوب" to "com.google.android.youtube", "youtube" to "com.google.android.youtube",
-        "انستجرام" to "com.instagram.android", "انستا" to "com.instagram.android", "instagram" to "com.instagram.android",
-        "فيسبوك" to "com.facebook.katana", "فيس" to "com.facebook.katana", "facebook" to "com.facebook.katana",
-        "تليجرام" to "org.telegram.messenger", "تلجرام" to "org.telegram.messenger", "telegram" to "org.telegram.messenger",
+        "انستجرام" to "com.instagram.android", "انستا" to "com.instagram.android",
+        "instagram" to "com.instagram.android",
+        "فيسبوك" to "com.facebook.katana", "فيس" to "com.facebook.katana",
+        "facebook" to "com.facebook.katana",
+        "تليجرام" to "org.telegram.messenger", "تلجرام" to "org.telegram.messenger",
+        "telegram" to "org.telegram.messenger",
         "كروم" to "com.android.chrome", "المتصفح" to "com.android.chrome", "chrome" to "com.android.chrome",
-        "الاعدادات" to "com.android.settings", "اعدادات" to "com.android.settings", "settings" to "com.android.settings",
+        "الاعدادات" to "com.android.settings", "اعدادات" to "com.android.settings",
+        "settings" to "com.android.settings", "ضبط" to "com.android.settings",
         "الكاميرا" to "com.sec.android.app.camera", "كاميرا" to "com.sec.android.app.camera",
-        "الاله الحاسبه" to "com.sec.android.app.popupcalculator", "الحاسبه" to "com.sec.android.app.popupcalculator",
-        "المعرض" to "com.sec.android.gallery3d", "الصور" to "com.sec.android.gallery3d", "gallery" to "com.sec.android.gallery3d",
+        "الاله الحاسبه" to "com.sec.android.app.popupcalculator",
+        "الحاسبه" to "com.sec.android.app.popupcalculator",
+        "المعرض" to "com.sec.android.gallery3d", "الصور" to "com.sec.android.gallery3d",
+        "gallery" to "com.sec.android.gallery3d",
         "الموسيقى" to "com.sec.android.app.music", "الاغاني" to "com.sec.android.app.music",
         "الساعه" to "com.sec.android.app.clockpackage", "المنبه" to "com.sec.android.app.clockpackage",
         "جوجل" to "com.google.android.googlequicksearchbox", "google" to "com.google.android.googlequicksearchbox",
-        "بلاي ستور" to "com.android.vending", "المتجر" to "com.android.vending", "play store" to "com.android.vending",
+        "بلاي ستور" to "com.android.vending", "المتجر" to "com.android.vending",
+        "المتجر بلاي" to "com.android.vending", "play store" to "com.android.vending",
         "جيميل" to "com.google.android.gm", "الايميل" to "com.google.android.gm", "gmail" to "com.google.android.gm",
-        "الخريطه" to "com.google.android.apps.maps", "الخرايط" to "com.google.android.apps.maps", "maps" to "com.google.android.apps.maps",
+        "الخريطه" to "com.google.android.apps.maps", "الخرايط" to "com.google.android.apps.maps",
+        "maps" to "com.google.android.apps.maps",
         "تيك توك" to "com.zhiliaoapp.musically", "tiktok" to "com.zhiliaoapp.musically",
-        "تويتر" to "com.twitter.android", "x" to "com.twitter.android",
-        "تليفون" to "com.samsung.android.dialer", "الاتصالات" to "com.samsung.android.dialer",
+        "تويتر" to "com.twitter.android", "اكس" to "com.twitter.android", "x" to "com.twitter.android",
+        "تليفون" to "com.samsung.android.dialer", "التليفون" to "com.samsung.android.dialer",
+        "الاتصالات" to "com.samsung.android.dialer", "الديالر" to "com.samsung.android.dialer",
+        "الرسايل" to "com.samsung.android.messaging", "الرسائل" to "com.samsung.android.messaging",
+        "التقويم" to "com.samsung.android.calendar", "الكالندر" to "com.samsung.android.calendar",
+        "الملاحظات" to "com.samsung.android.app.notes", "نوتس" to "com.samsung.android.app.notes",
         "الالعاب" to "com.sec.android.app.gamehub",
         "سناب" to "com.snapchat.android", "سناب شات" to "com.snapchat.android",
         "snapchat" to "com.snapchat.android",
@@ -78,13 +90,34 @@ object Apps {
         "نتفليكس" to "com.netflix.mediaclient", "netflix" to "com.netflix.mediaclient",
         "زوم" to "us.zoom.videomeetings", "zoom" to "us.zoom.videomeetings",
         "تيمز" to "com.microsoft.teams", "teams" to "com.microsoft.teams",
-        "ديسكورد" to "com.discord", "discord" to "com.discord",
-        "الرسايل" to "com.samsung.android.messaging", "الرسائل" to "com.samsung.android.messaging",
-        "التقويم" to "com.samsung.android.calendar", "الكالندر" to "com.samsung.android.calendar",
-        "الملاحظات" to "com.samsung.android.app.notes", "نوتس" to "com.samsung.android.app.notes",
-        "المتجر بلاي" to "com.android.vending", "ضبط" to "com.android.settings",
-        "اكس" to "com.twitter.android",
-        "التليفون" to "com.samsung.android.dialer", "الديالر" to "com.samsung.android.dialer",
+        "ديسكورد" to "com.discord", "discord" to "com.discord"
+    )
+
+    /**
+     * The same app under the packages other phones ship it with. A Samsung has a camera, a
+     * Google phone has one too, and he names it in Arabic either way. Tried after the first
+     * table, so the phone's own build wins and this is only the second chance - never a second
+     * key in the map above, which would silently replace the first.
+     */
+    private val MORE = listOf(
+        "الكاميرا" to "com.google.android.GoogleCamera",
+        "الكاميره" to "com.google.android.GoogleCamera",
+        "الكاميرا" to "com.android.camera2",
+        "التليفون" to "com.google.android.dialer",
+        "الهاتف" to "com.google.android.dialer",
+        "الرسايل" to "com.google.android.apps.messaging",
+        "الرسائل" to "com.google.android.apps.messaging",
+        "الحاسبه" to "com.google.android.calculator",
+        "الاله الحاسبه" to "com.google.android.calculator",
+        "الساعه" to "com.google.android.deskclock",
+        "المنبه" to "com.google.android.deskclock",
+        "التقويم" to "com.google.android.calendar",
+        "الملاحظات" to "com.google.android.keep",
+        "الكونتكتس" to "com.google.android.contacts",
+        "جهات الاتصال" to "com.google.android.contacts",
+        "الملفات" to "com.google.android.documentsui",
+        "مدير الملفات" to "com.google.android.documentsui",
+        "الاعدادات" to "com.google.android.settings"
     )
 
     /** Words that carry no name: the command itself and the filler he speaks. */
@@ -148,12 +181,14 @@ object Apps {
         fun direct(pkg: String): App? = launchable(ctx, pkg)
         ALIASES[want]?.let { direct(it) }?.let { return it }
         ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e -> direct(e.value)?.let { return it } }
+        for ((k, pkg) in MORE) if (squash(k) == want) direct(pkg)?.let { return it }
 
         val list = all(ctx)
         ALIASES[want]?.let { pkg -> list.firstOrNull { it.pkg == pkg }?.let { return it } }
         ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e ->
             list.firstOrNull { it.pkg == e.value }?.let { return it }
         }
+        for ((k, pkg) in MORE) if (squash(k) == want) list.firstOrNull { it.pkg == pkg }?.let { return it }
         // The package name itself, which is how he says the English ones.
         list.firstOrNull { it.pkg.equals(spoken.trim(), true) }?.let { return it }
         // Exact label, then a label that starts with what he said, then one that contains it.
