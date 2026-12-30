@@ -129,6 +129,7 @@ jobs:
           profile: pixel_5
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
+          # The suite runs SpeakerTest too now, and leaves logcat in shots/ so a crash has a stack.
           script: bash tools/emulator-suite.sh
       - uses: actions/upload-artifact@v4
         if: always()
