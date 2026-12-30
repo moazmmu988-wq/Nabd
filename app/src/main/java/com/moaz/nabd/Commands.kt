@@ -262,6 +262,47 @@ class NabdBrain(
             return CommandResult(false, "لم أفهم الأمر بدقة", "مش لاقي تطبيق اسمه $spoken", Danger)
         }
 
+        // ---- the screen: one step at a time ----
+        fun controlOff() = CommandResult(
+            false, "محتاج إذن التحكم",
+            "التحكم في الفون مش متشغّل. دوس على «التحكم في الفون» في الرئيسية وشغّله مرة واحدة.", Danger
+        )
+
+        if (Regex("اقرا الشاشة|اقرالي الشاشة|الشاشة فيها ايه|ايه اللي على الشاشة").containsMatchIn(text)) {
+            if (!NabdAccessibility.connected()) return controlOff()
+            val items = NabdAccessibility.readScreenBlocking()
+            val words = items.mapNotNull { it.text.ifBlank { it.desc } }
+                .filter { it.isNotBlank() }.distinct().take(6)
+            val said = if (words.isEmpty()) "الشاشة مفيهاش كلام" else "على الشاشة: " + words.joinToString("، ")
+            return CommandResult(true, "تم التنفيذ • الشاشة", said, Gold)
+        }
+
+        if (Regex("(^|\\s)(انزل|نزل|تحت)(\\s|$)").containsMatchIn(text)) {
+            if (!NabdAccessibility.connected()) return controlOff()
+            val (ok, msg) = NabdAccessibility.scrollBlocking(true)
+            return CommandResult(ok, if (ok) "تم التنفيذ • نزول" else "مقدرتش أنزل", msg, if (ok) Success else Danger)
+        }
+
+        if (Regex("(^|\\s)(اطلع|فوق|ارفع)(\\s|$)").containsMatchIn(text)) {
+            if (!NabdAccessibility.connected()) return controlOff()
+            val (ok, msg) = NabdAccessibility.scrollBlocking(false)
+            return CommandResult(ok, if (ok) "تم التنفيذ • طلوع" else "مقدرتش أطلع", msg, if (ok) Success else Danger)
+        }
+
+        if (Regex("(^|\\s)(ارجع|رجوع)(\\s|$)").containsMatchIn(text)) {
+            if (!NabdAccessibility.connected()) return controlOff()
+            val (ok, msg) = NabdAccessibility.backBlocking()
+            return CommandResult(ok, if (ok) "تم التنفيذ • رجوع" else "مقدرتش أرجع", msg, if (ok) Success else Danger)
+        }
+
+        val tapMatch = Regex("(?:دوس|اضغط|المس)\\s*(?:على|علي|ف)\\s*(.+)").find(text)
+        if (tapMatch != null) {
+            if (!NabdAccessibility.connected()) return controlOff()
+            val target = tapMatch.groupValues[1].trim()
+            val (ok, msg) = NabdAccessibility.tapBlocking(target)
+            return CommandResult(ok, if (ok) "تم التنفيذ • دوس" else "مقدرتش أدوس", msg, if (ok) Success else Danger)
+        }
+
         // Call
         val phone = Regex("(\\+?\\d[\\d ]{6,})").find(text)?.groupValues?.get(1)?.replace(" ", "")
         if (phone != null && Regex("اتصل|كلم|رن").containsMatchIn(text)) {

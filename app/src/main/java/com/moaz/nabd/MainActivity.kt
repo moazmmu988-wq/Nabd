@@ -165,6 +165,8 @@ fun NabdRoot() {
     var ready by remember { mutableStateOf(false) }
     var overlayOn by remember { mutableStateOf(OverlayService.isRunning()) }
     var voiceOn by remember { mutableStateOf(VoicePrefs.enabled(ctx)) }
+    var controlOn by remember { mutableStateOf(NabdAccessibility.enabled(ctx)) }
+    var askControl by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -182,6 +184,7 @@ fun NabdRoot() {
             if (event == Lifecycle.Event.ON_RESUME) {
                 store.reload()
                 overlayOn = OverlayService.isRunning()
+                controlOn = NabdAccessibility.enabled(ctx)
             }
         }
         lifecycle.addObserver(obs)
@@ -246,6 +249,7 @@ fun NabdRoot() {
                     result = session.result,
                     overlayOn = overlayOn,
                     voiceOn = voiceOn,
+                    controlOn = controlOn,
                     onOrbTap = onOrbTap,
                     onCommand = { session.handle(it) },
                     onUndo = { session.undo() },
@@ -258,6 +262,11 @@ fun NabdRoot() {
                         voiceOn = !voiceOn
                         VoicePrefs.set(ctx, voiceOn)
                         if (!voiceOn) speaker.stop()
+                    },
+                    onToggleControl = {
+                        // Never enabled from inside the app: he turns it on in the phone's own
+                        // settings after reading what it does.
+                        if (controlOn) NabdAccessibility.openSettings(ctx) else askControl = true
                     }
                 )
                 1 -> ExpensesTab(store)
@@ -267,6 +276,12 @@ fun NabdRoot() {
         }
         if (!splashDone) {
             SplashOverlay(ready = ready, onFinished = { splashDone = true }, replayKey = replay)
+        }
+        if (askControl) {
+            ControlDisclosure(
+                onEnable = { askControl = false; NabdAccessibility.openSettings(ctx) },
+                onClose = { askControl = false }
+            )
         }
     }
 }

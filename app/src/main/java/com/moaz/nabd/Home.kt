@@ -41,6 +41,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 
 val CHIPS = listOf(
     "دفعت 150 جنيه قهوة",
@@ -214,6 +215,35 @@ fun CommandPill(onSubmit: (String) -> Unit) {
     }
 }
 
+/**
+ * The one-time disclosure for the accessibility service: what it can do, in his words, before
+ * the phone's own settings page opens. Nothing is enabled from here; he turns it on himself.
+ */
+@Composable
+fun ControlDisclosure(onEnable: () -> Unit, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(18.dp)) {
+                Text("نبض يقدر يتحكم في الفون", style = ScreenTitleStyle)
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "عشان ينفّذ أوامرك على الشاشة، نبض محتاج يشوف اللي عليها، ويدوس وينزل ويرجع. " +
+                        "كل خطوة بتحصل لوحدها وبتشوفها قدامك. مفيش حاجة بتتسجل ومفيش حاجة بتطلع من التليفون.",
+                    style = BodyStyle
+                )
+                Spacer(Modifier.height(14.dp))
+                GoldButton("افتح إعدادات الوصول", onClick = onEnable)
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    Modifier.fillMaxWidth().clickable { onClose() }.padding(10.dp)
+                        .semantics { contentDescription = "control-not-now" },
+                    contentAlignment = Alignment.Center
+                ) { Text("مش دلوقتي", style = SmallStyle) }
+            }
+        }
+    }
+}
+
 /** The little gold-outlined pill used for the intro replay and the outside-the-app orb. */
 @Composable
 fun ActionChip(label: String, desc: String, active: Boolean = false, onClick: () -> Unit) {
@@ -276,12 +306,14 @@ fun HomeTab(
     result: CommandResult?,
     overlayOn: Boolean = false,
     voiceOn: Boolean = true,
+    controlOn: Boolean = false,
     onOrbTap: () -> Unit,
     onCommand: (String) -> Unit,
     onUndo: () -> Unit,
     onReplay: () -> Unit,
     onToggleOverlay: () -> Unit = {},
     onToggleVoice: () -> Unit = {},
+    onToggleControl: () -> Unit = {},
     frozenOrbMs: Long? = null
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -310,6 +342,15 @@ fun HomeTab(
                 desc = "voice-toggle",
                 active = voiceOn,
                 onClick = onToggleVoice
+            )
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionChip(
+                label = if (controlOn) "⚙ التحكم شغّال" else "⚙ التحكم في الفون",
+                desc = "control-toggle",
+                active = controlOn,
+                onClick = onToggleControl
             )
         }
 

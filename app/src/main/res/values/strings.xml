@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">نَبْض</string>
+    <string name="accessibility_description">نَبْض بيقرا الشاشة وينفّذ خطوة واحدة كل مرة لما تقوله: دوس هنا، انزل، ارجع. مفيش حاجة بتتسجل ومفيش حاجة بتطلع من التليفون.</string>
 </resources>
