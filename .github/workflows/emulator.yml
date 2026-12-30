@@ -1,0 +1,114 @@
+name: emulator
+
+# The proof, on its own. It runs after the build of main finishes, takes that exact run's APKs,
+# and drives every test class on an API 33 emulator. It asserts nothing about the code and it
+# never publishes: the shots artifact and the logcat are the deliverable.
+#
+# Why it is not a job inside build.yml any more: a job shares its run's concurrency, so the next
+# push to main took the emulator pass down with it halfway through, and main went whole evenings
+# without a device verdict. This workflow has its own concurrency group, and nothing a push does
+# can cancel it once it has started.
+
+on:
+  workflow_run:
+    workflows: ['build']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build run id whose "apks" artifact to prove (empty = the newest build of main)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: emulator-main
+  # A newer build waits its turn instead of cutting this pass short. The pass is the thing that
+  # has been missing, so it is the thing that does not get interrupted.
+  cancel-in-progress: false
+
+jobs:
+  emulator:
+    # Only a build that succeeded is worth proving, and only a build of main is the app he runs.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Which build is under the emulator
+        id: which
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ -n "${{ inputs.run_id }}" ]; then
+            run="${{ inputs.run_id }}"
+          elif [ -n "${{ github.event.workflow_run.id }}" ]; then
+            run="${{ github.event.workflow_run.id }}"
+          else
+            run="$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/${{ github.repository }}/actions/workflows/build.yml/runs?branch=main&status=success&per_page=1" \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["workflow_runs"][0]["id"])')"
+          fi
+          sha="$(curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/runs/$run" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["head_sha"])')"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "proving run $run at $sha"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.which.outputs.sha }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+          run-id: ${{ steps.which.outputs.run }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
+          # The suite runs SpeakerTest too, and leaves logcat in shots/ so a crash has a stack.
+          script: bash tools/emulator-suite.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots/
+
+      - name: Fail on a crash in logcat
+        if: always()
+        run: |
+          if grep -A6 "FATAL EXCEPTION" shots/logcat.txt 2>/dev/null | grep -q "com.moaz.nabd"; then
+            echo "the app crashed during the run:"
+            grep -A12 "FATAL EXCEPTION" shots/logcat.txt | head -40
+            exit 1
+          fi
+          echo "logcat clean"
