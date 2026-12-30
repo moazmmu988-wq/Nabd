@@ -85,6 +85,10 @@ grep -q "OK (" t_overlaymic.txt 2>/dev/null || echo "note: OverlayMicTest did no
 timeout 60 adb shell run-as com.moaz.nabd ls files > /tmp/f.txt 2>/dev/null || true
 for f in $(tr -d '\r' < /tmp/f.txt 2>/dev/null); do timeout 30 adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" 2>/dev/null || true; done
 adb shell am force-stop com.moaz.nabd || true
+# The crash log, before anything else can fail. Without it a crash is one sentence in the report
+# ("Process crashed") and no stack, which is the difference between one fix and a night of guessing.
+mkdir -p shots
+adb logcat -d > shots/logcat.txt 2>&1 || true
 ls -l shots
 test ! -f FAILED
 
