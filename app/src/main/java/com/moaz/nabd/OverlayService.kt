@@ -754,9 +754,9 @@ class OverlayService : Service() {
             misses++
             val now = SystemClock.elapsedRealtime()
             if (mic.onError(now)) {
-                // It has refused again and again. Stop opening it: he taps the circle when he
-                // wants to try again, and the app stops burning the microphone in the meantime.
-                micGaveUp = true
+                // It has refused again and again. The gate has already shut itself; stop
+                // opening it, he taps the circle when he wants to try again, and the app stops
+                // burning the microphone in the meantime.
                 pending?.let { main.removeCallbacks(it) }
                 pending = null
                 orb?.setMuted(true)
