@@ -262,6 +262,21 @@ def main():
         watch("05-timing-camera", 14.0, every=0.4)
         shot("06-cmd-camera-after")
 
+    # ---- 5b. the cursor and the tap, with the screen control switched on --
+    # He keeps reporting that a tap lands in the wrong place. That cannot be answered without
+    # the service that moves the cursor, so it is switched on here through the phone's own
+    # setting - the same switch he turns on himself - and a command that has to press something
+    # is fed in. The app logs every press with the coordinates it used, so the log is the proof.
+    shell("settings", "put", "secure", "enabled_accessibility_services",
+          "com.moaz.nabd/com.moaz.nabd.NabdAccessibility")
+    shell("settings", "put", "secure", "accessibility_enabled", "1")
+    time.sleep(2.5)
+    note("accessibility services = " + (shell("settings", "get", "secure",
+         "enabled_accessibility_services").stdout or "").strip())
+    broadcast("افتح الإعدادات")
+    burst("06-cursor-and-tap", 12.0, every=0.35)
+    shot("06b-after-tap")
+
     # ---- 6. back inside the app: the history strip and the log -----------
     shell("am", "start", "-W", "-n", "com.moaz.nabd/.MainActivity")
     time.sleep(4.0)
