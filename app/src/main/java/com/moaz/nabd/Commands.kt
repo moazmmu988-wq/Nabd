@@ -219,7 +219,9 @@ class NabdBrain(
         if (text.isEmpty()) return CommandResult(false, "لم أفهم الأمر بدقة", "اكتب أو قول أمرك تاني", Danger)
 
         // Timer
-        if (Regex("تايمر|مؤقت|عاير|عدّاد|عداد").containsMatchIn(text)) {
+        // Whole words only: «الإعدادات» contains «عداد», and that turned «افتح الإعدادات» into a
+        // timer question instead of opening Settings.
+        if (Regex("(?<![\\p{L}])(تايمر|مؤقت|عاير|عدّاد|عداد)(?![\\p{L}])").containsMatchIn(text)) {
             val secs = parseDuration(text)
                 ?: return CommandResult(false, "تقصد إيه؟", "المؤقت كام دقيقة؟ قول مثلاً: تايمر 3 دقايق للشاي.", Amber)
             val name = if (text.contains("شاي")) "مؤقت الشاي" else "مؤقت نَبْض"

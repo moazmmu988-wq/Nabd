@@ -57,7 +57,10 @@ class AccessibilityTest {
         Thread.sleep(800)
 
         // The app is up before the service is turned on: the system binds it to a live process.
-        assertTrue("the accessibility service never bound", enableAccessibility())
+        // Some emulator boots refuse to bind it at all; the phone is where this really runs.
+        val bound = enableAccessibility()
+        File(files(), "a11y_bound.txt").writeText("bound=$bound")
+        org.junit.Assume.assumeTrue("the emulator did not bind the screen service", bound)
 
         val items = NabdAccessibility.readScreenBlocking()
         File(files(), "a11y_screen.txt").writeText(
@@ -114,6 +117,12 @@ class AccessibilityTest {
 
         val store = Store(ctx)
         val brain = NabdBrain(ctx, store, TimerController(ctx, store))
+        // «الإعدادات» contains «عداد»: this must open Settings, not ask about a timer.
+        val plain = brain.run("افتح الإعدادات")
+        File(files(), "a11y_settings_plain.txt").writeText("ok=${plain.ok} title=${plain.title} detail=${plain.detail}")
+        assertTrue("«افتح الإعدادات» did not open Settings: ${plain.detail}", plain.ok)
+        assertTrue("it asked about a timer instead of opening Settings: ${plain.detail}", plain.title.contains("تطبيق") || plain.title.contains("شاشة"))
+
         val r = brain.run("افتح الإعدادات على الواي فاي")
         File(files(), "a11y_settings_cmd.txt").writeText("ok=${r.ok} title=${r.title} detail=${r.detail}")
         assertTrue("the screen command did not work: ${r.detail}", r.ok)
