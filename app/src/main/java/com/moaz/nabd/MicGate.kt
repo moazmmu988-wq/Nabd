@@ -21,7 +21,8 @@ package com.moaz.nabd
  */
 class MicGate(private val minGapMs: Long = 1_200L, private val giveUpAfter: Int = 6) {
 
-    private var lastArmAt = 0L
+    /** -1 means it has never opened; 0 is a real timestamp and must not mean "never". */
+    private var lastArmAt = -1L
     private var streak = 0
     private var lastErrorAt = 0L
 
@@ -31,7 +32,7 @@ class MicGate(private val minGapMs: Long = 1_200L, private val giveUpAfter: Int 
 
     /** How long to wait before the next start, given what the caller asked for. */
     fun waitBefore(afterMs: Long, now: Long): Long {
-        if (lastArmAt == 0L) return afterMs
+        if (lastArmAt < 0L) return afterMs
         val since = now - lastArmAt
         val floor = (minGapMs - since).coerceAtLeast(0L)
         return maxOf(afterMs, floor)
@@ -61,6 +62,6 @@ class MicGate(private val minGapMs: Long = 1_200L, private val giveUpAfter: Int 
     fun onDeliberate() {
         gaveUp = false
         streak = 0
-        lastArmAt = 0L
+        lastArmAt = -1L
     }
 }
