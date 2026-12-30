@@ -869,10 +869,23 @@ class OrbView(ctx: Context) : View(ctx) {
     fun setMuted(on: Boolean) {
         if (on == muted) return
         muted = on
-        alpha = if (on) 0.45f else 1f
-        // The orb's own drawing knows a muted face: let it grey the halo out as well.
-        runCatching { motion.muted = on }
+        applyDeaf()
         invalidate()
+    }
+
+    /**
+     * Grey means deaf, and hearing is only the point in three states: idle, listening, hearing.
+     * A deaf phone must never draw a grey orb with a green tick under it, so the muting is
+     * re-decided whenever the state changes as well.
+     */
+    private fun deafNow(): Boolean =
+        muted && (state == OrbState.IDLE || state == OrbState.LISTENING || state == OrbState.HEARING)
+
+    private fun applyDeaf() {
+        val deaf = deafNow()
+        alpha = if (deaf) 0.45f else 1f
+        // The orb's own drawing knows a muted face: let it grey the halo out as well.
+        runCatching { motion.muted = deaf }
     }
 
     private val motion = OrbMotion()
@@ -896,6 +909,7 @@ class OrbView(ctx: Context) : View(ctx) {
     fun setState(s: OrbState) {
         if (s != state) {
             state = s
+            applyDeaf()
             invalidate()
         }
     }
