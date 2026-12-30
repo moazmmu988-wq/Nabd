@@ -36,9 +36,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,6 +106,12 @@ class NabdSession(
     var result by mutableStateOf<CommandResult?>(null)
     var tab by mutableIntStateOf(0)
 
+    /**
+     * The turn that is still running. A tap on the orb ends it, so the answer to the previous
+     * command can never land on top of a microphone that is already open and speak over it.
+     */
+    private var turn: Job? = null
+
     private val listener = Listener(
         ctx,
         onPartial = { if (orbState == OrbState.LISTENING) status = it },
@@ -118,6 +128,11 @@ class NabdSession(
     )
 
     fun startListening() {
+        // Tapping the orb ends whatever is still running. Without this, a tap while the brain was
+        // thinking left the coroutine alive: it set SUCCESS and spoke the answer on top of an open
+        // microphone, which is the collision the two lines below exist to prevent.
+        turn?.cancel()
+        turn = null
         // The reply stops before the mic opens: the recogniser and the voice must not share the
         // audio path, which is what used to cut a sentence in half.
         speaker.stop()
@@ -141,16 +156,14 @@ class NabdSession(
     fun handle(text: String) {
         if (text.isBlank()) return
         listener.destroy()
+        turn?.cancel()
         orbState = OrbState.THINKING
         status = OrbState.THINKING.label
-        scope.launch {
+        turn = scope.launch {
             delay(280)
             val res = withContext(Dispatchers.IO) { runCatching { brain.run(text) }.getOrElse { CommandResult(false, "حصلت مشكلة", "مقدرتش أنفّذ الأمر", Danger) } }
             if (res.ok) {
-                result = res
-                orbState = OrbState.SUCCESS
-                status = OrbState.SUCCESS.label
-                speaker.speak(res.detail)
+                say(res, res.detail)
             } else {
                 val key = BuildConfig.GEMINI_API_KEY
                 val reply = if (key.isBlank()) null else runCatching {
@@ -158,19 +171,46 @@ class NabdSession(
                     withContext(Dispatchers.IO) { Gemini.reply(key, model, null, text) }
                 }.getOrNull()
                 if (!reply.isNullOrBlank()) {
-                    result = CommandResult(true, "رد نَبْض", reply, GoldLight)
-                    orbState = OrbState.SUCCESS
-                    status = OrbState.SUCCESS.label
-                    speaker.speak(reply)
+                    say(CommandResult(true, "رد نَبْض", reply, GoldLight), reply)
                 } else {
                     result = res
                     orbState = OrbState.ERROR
                     status = OrbState.ERROR.label
+                    delay(1600)
+                    if (orbState == OrbState.ERROR) reset()
                 }
             }
-            delay(1500)
-            if (orbState == OrbState.SUCCESS || orbState == OrbState.ERROR) reset()
         }
+    }
+
+    /**
+     * The answer is shown, then said, and the orb stays in SPEAKING for exactly as long as the
+     * voice is actually talking. The flat 1500ms reset this replaces turned the orb back to idle
+     * while the sentence was still being read out: the orb said it was asleep over its own voice.
+     *
+     * `spoken` is what the ear hears, `res` is what the card shows (it carries the undo), and they
+     * are not always the same string. With the reply voice switched off, or nothing to say, there
+     * is no SPEAKING beat at all, because nothing is being spoken.
+     */
+    private suspend fun say(res: CommandResult, spoken: String) {
+        result = res
+        val willSpeak = spoken.isNotBlank() && VoicePrefs.enabled(ctx)
+        orbState = if (willSpeak) OrbState.SPEAKING else OrbState.SUCCESS
+        status = orbState.label
+        if (willSpeak) {
+            // The device's own engine, the Gemini voice and a cancelled utterance all end here;
+            // the timeout is only so a voice that never calls back cannot strand the orb in
+            // SPEAKING with no way out.
+            withTimeoutOrNull(30_000) {
+                suspendCancellableCoroutine<Unit> { done -> speaker.speak(spoken) { done.resume(Unit) } }
+            }
+            if (orbState == OrbState.SPEAKING) {
+                orbState = OrbState.SUCCESS
+                status = OrbState.SUCCESS.label
+            }
+        }
+        delay(1400)
+        if (orbState == OrbState.SUCCESS) reset()
     }
 
     fun undo() {
@@ -251,6 +291,12 @@ fun NabdRoot() {
             session.orbState = OrbState.ERROR
             session.status = OrbState.ERROR.label
             session.result = CommandResult(false, "لم أفهم الأمر بدقة", "محتاج إذن الميكروفون عشان أسمعك", Danger)
+            // Every other error goes back to idle after a beat; this one used to stay red until
+            // he tapped again, which reads as "still broken" rather than "it told you why".
+            scope.launch {
+                delay(2600)
+                if (session.orbState == OrbState.ERROR) session.reset()
+            }
         }
     }
 

@@ -410,16 +410,24 @@ class OverlayService : Service() {
     private fun setOrb(state: OrbState) {
         orbState = state
         orb?.setState(state)
-        orb?.contentDescription = "overlay-orb:" + state.name
-        // One place decides what the bubble says, so there is only ever one voice on the screen.
-        val line = when (state) {
-            OrbState.LISTENING -> "سامعك…"
-            OrbState.SUCCESS, OrbState.ERROR, OrbState.SPEAKING -> answer
-            OrbState.IDLE -> if (orb?.muted == true) "مش سامعك دلوقتي، دوس على الدايرة" else null
-            else -> null
+        // One place decides what the bubble says, and it is the orb's own words for its own
+        // state. This used to be a second copy of that table and the copy was missing WAITING,
+        // so the orb asked him to press a place without saying a word. A new state can no
+        // longer come out wordless.
+        val line = when {
+            // The learn prompt is a sentence, not a state name: he has to know what to press.
+            state == OrbState.WAITING && !answer.isNullOrBlank() -> answer
+            else -> state.bubble(answer, orb?.muted == true)
         }
         val keep = state == OrbState.SUCCESS || state == OrbState.ERROR || state == OrbState.SPEAKING
-        if (line.isNullOrBlank()) hideBubbleNow() else showBubble(line, keep)
+        when {
+            !line.isNullOrBlank() -> showBubble(line, keep)
+            // An answer already on screen stays there when the orb settles back to idle, on
+            // purpose: the check mark and the voice reading it out must not be wiped by the
+            // orb going quiet underneath them. The next command clears it, and runCommand does.
+            state == OrbState.IDLE && !answer.isNullOrBlank() -> Unit
+            else -> hideBubbleNow()
+        }
     }
 
     /** Keeps the answer with the orb, so the state can show it without a second call. */
@@ -543,9 +551,11 @@ class OverlayService : Service() {
                 // The recogniser keeps refusing: stop opening the microphone for a while instead
                 // of hammering it, and let him tap the orb when he wants it.
                 misses = 0
-                setOrb(OrbState.IDLE)
+                // Deaf, but still trying to listen: that is LISTENING with the mute on, which
+                // is the state whose words say it cannot hear him.
                 orb?.setMuted(true)
                 answerWith(null)
+                setOrb(OrbState.LISTENING)
                 notify("مش سامعك دلوقتي، دوس على الدايرة")
                 scheduleListen(PAUSE_MS)
                 return
@@ -564,8 +574,23 @@ class OverlayService : Service() {
         }
     }
 
+    /**
+     * He spoke while the last command is still running. Dropping it in silence is the worst
+     * outcome - he says something, nothing happens, and nothing tells him why - so it says so,
+     * in the bubble and in the log, and the turn he is already waiting for finishes.
+     */
+    private fun sayBusy(heard: String) {
+        val busyLine = "لسه بخلص اللي قبله، استنى ثانية"
+        answerWith(busyLine)
+        showBubble(busyLine, keep = true)
+        NabdLog.record(this, "دايرة", "أمر جه وأنا بشتغل: $heard")
+    }
+
     private fun wakeUp() {
-        if (phase == Phase.WORK) return
+        if (phase == Phase.WORK) {
+            sayBusy("يا نبض")
+            return
+        }
         // A new command always wins: whatever is being said stops, the mic opens.
         runCatching { speaker.stop() }
         hideBubbleNow()
@@ -600,7 +625,10 @@ class OverlayService : Service() {
     }
 
     private fun runCommand(text: String) {
-        if (phase == Phase.WORK) return
+        if (phase == Phase.WORK) {
+            sayBusy(text)
+            return
+        }
         hideBubbleNow()
         // «تراجع» from the orb itself, about the last thing it did.
         if (Regex("^(تراجع|الغ|الغي|ارجع عن|رجّع|رجع)$").containsMatchIn(text.trim())) {
@@ -641,6 +669,10 @@ class OverlayService : Service() {
         val guard = Runnable {
             if (!stopping && phase == Phase.WORK && token == workToken) {
                 NabdLog.record(this, "استثناء", "الأمر طول، رجعت أسمع: " + text)
+                // The turn died without an answer: whatever was on screen belongs to a turn that
+                // never finished, so it goes, rather than sitting there as if it were the result.
+                answerWith(null)
+                hideBubbleNow()
                 backToWaiting(GAP_MS)
             }
         }
@@ -859,10 +891,23 @@ class OrbView(ctx: Context) : View(ctx) {
     fun setMuted(on: Boolean) {
         if (on == muted) return
         muted = on
-        alpha = if (on) 0.45f else 1f
-        // The orb's own drawing knows a muted face: let it grey the halo out as well.
-        runCatching { motion.muted = on }
+        applyDeaf()
         invalidate()
+    }
+
+    /**
+     * Grey means deaf, and hearing is only the point in three states: idle, listening, hearing.
+     * A deaf phone must never draw a grey orb with a green tick under it, so the muting is
+     * re-decided whenever the state changes as well.
+     */
+    private fun deafNow(): Boolean =
+        muted && (state == OrbState.IDLE || state == OrbState.LISTENING || state == OrbState.HEARING)
+
+    private fun applyDeaf() {
+        val deaf = deafNow()
+        alpha = if (deaf) 0.45f else 1f
+        // The orb's own drawing knows a muted face: let it grey the halo out as well.
+        runCatching { motion.muted = deaf }
     }
 
     private val motion = OrbMotion()
@@ -886,11 +931,16 @@ class OrbView(ctx: Context) : View(ctx) {
     fun setState(s: OrbState) {
         if (s != state) {
             state = s
+            applyDeaf()
             invalidate()
         }
     }
 
     override fun onDraw(canvas: android.graphics.Canvas) {
+        // Written from what is being drawn, not from what was asked for: a screenshot proof that
+        // keys off "overlay-orb:" must never see a state the orb is not actually showing.
+        val label = "overlay-orb:" + state.name
+        if (contentDescription != label) contentDescription = label
         val now = System.nanoTime()
         val dt = if (last == 0L) 16f else ((now - last) / 1_000_000f).coerceIn(0f, 200f)
         last = now
