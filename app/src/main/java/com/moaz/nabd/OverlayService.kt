@@ -193,6 +193,10 @@ class OverlayService : Service() {
         resumed = if (appInFront) 1 else 0
         showOrb()
         runCatching { application.registerActivityLifecycleCallbacks(appLifecycle) }
+        // A new service is a deliberate start: whatever the gate decided in a previous life, it
+        // does not carry its give-up into this one. The floor does carry over, so a service being
+        // recreated in a loop still cannot open the microphone repeatedly.
+        mic.onFreshStart()
         // Through the gate like every other path: a restart must not start the recogniser
         // without waiting out the floor the previous instance left behind.
         if (listenForWakeWord) scheduleListen(0L)

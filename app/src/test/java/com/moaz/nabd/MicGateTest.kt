@@ -69,6 +69,25 @@ class MicGateTest {
     }
 
     @Test
+    fun aFreshServiceStartsListeningEvenIfTheLastOneGaveUp() {
+        val gate = MicGate()
+        gate.onArm(1_000L)
+        repeat(6) { gate.onError(3_000L + it * 2_000L) }
+        assertTrue("it gave up in the previous life", gate.gaveUp)
+
+        // The service is created again - he turned the circle on, or the app started it.
+        gate.onFreshStart()
+        assertFalse("a new service must be able to listen", gate.gaveUp)
+        // The floor still holds, so a restart loop cannot open the microphone repeatedly: the
+        // new service opens it once and the next demand inside 1.2s waits.
+        gate.onArm(20_000L)
+        assertTrue(
+            "the floor survives a fresh start",
+            gate.waitBefore(0L, 20_500L) > 0L
+        )
+    }
+
+    @Test
     fun aTapOpensImmediatelyEvenAfterItGaveUp() {
         val gate = MicGate()
         var now = 1_000L
