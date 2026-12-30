@@ -1,5 +1,8 @@
 package com.moaz.nabd
 
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -131,6 +134,9 @@ class OverlayService : Service() {
     private var misses = 0
     private var pending: Runnable? = null
     private var lastNotified = ""
+    /** The answer the orb is allowed to show. Nothing else writes the bubble. */
+    private var answer: String? = null
+    private var lastUndo: (() -> Unit)? = null
     private var stopping = false
     private var orbState = OrbState.IDLE
 
@@ -154,7 +160,9 @@ class OverlayService : Service() {
             main.post { stopSelf() }
             return
         }
+        appInFront = appIsInFrontNow()
         showOrb()
+        runCatching { application.registerActivityLifecycleCallbacks(appLifecycle) }
         if (listenForWakeWord) main.post { listen() }
     }
 
@@ -175,6 +183,7 @@ class OverlayService : Service() {
         runCatching { rec?.destroy() }
         rec = null
         runCatching { speaker.shutdown() }
+        runCatching { application.unregisterActivityLifecycleCallbacks(appLifecycle) }
         runCatching { orb?.parent?.let { parent -> wm?.removeView(parent as View) } }
         orb = null
         dropCursor()
@@ -183,6 +192,48 @@ class OverlayService : Service() {
         scope.cancel()
         super.onDestroy()
     }
+
+    // ---- when our own screen is in front ------------------------------------
+
+    /**
+     * The app draws its own orb. While that screen is in front, the floating one is duplicate
+     * furniture sitting on top of the header and covering the buttons - so it goes away, and
+     * comes back the moment he leaves the app. The cursor is a separate window and is not
+     * affected: pressing things inside نَبْض still works.
+     */
+    private var appInFront = false
+
+    private val appLifecycle = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(activity: Activity) {
+            if (activity.packageName == packageName) setAppInFront(true)
+        }
+        override fun onActivityPaused(activity: Activity) {
+            if (activity.packageName == packageName) setAppInFront(false)
+        }
+        override fun onActivityCreated(activity: Activity, saved: android.os.Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, out: android.os.Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+    }
+
+    private fun setAppInFront(on: Boolean) {
+        if (on == appInFront) return
+        appInFront = on
+        main.post { applyOrbVisibility() }
+    }
+
+    private fun applyOrbVisibility() {
+        val row = orb?.parent as? View ?: return
+        row.visibility = if (appInFront) View.GONE else View.VISIBLE
+    }
+
+    /** The activity may already be in front before this service registers, so ask once. */
+    private fun appIsInFrontNow(): Boolean = runCatching {
+        val am = getSystemService(ActivityManager::class.java) ?: return@runCatching false
+        am.runningAppProcesses?.firstOrNull { it.processName == packageName }?.importance ==
+            ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }.getOrDefault(false)
 
     // ---- the cursor, in this window -----------------------------------------
 
@@ -227,7 +278,13 @@ class OverlayService : Service() {
             cursorView = v
             view = v
         }
-        view.runTo(x, y, kind, height, step, onTap)
+        // Executing on the screen is a state of its own: the orb must not look idle while a
+        // finger it does not have is pressing things for him.
+        setOrb(OrbState.ACTING)
+        view.runTo(x, y, kind, height, step, onTap = {
+            onTap()
+            if (!stopping && phase == Phase.WORK) setOrb(OrbState.THINKING)
+        })
     }
 
     private fun dropCursor() {
@@ -310,12 +367,13 @@ class OverlayService : Service() {
         orb = view
         say = bubble
         runCatching { manager.addView(row, lp) }
+        applyOrbVisibility()
         // Where the orb is, so the cursor can come back inside it.
         publishOrb()
     }
 
     /** The answer, in words, beside the orb; it fades a few seconds after it appears. */
-    private fun showBubble(text: String) {
+    private fun showBubble(text: String, keep: Boolean = false) {
         val b = say ?: return
         main.removeCallbacks(hideBubble)
         b.animate().cancel()
@@ -323,7 +381,17 @@ class OverlayService : Service() {
         b.visibility = View.VISIBLE
         b.alpha = 0f
         b.animate().alpha(1f).setDuration(180).start()
-        main.postDelayed(hideBubble, BUBBLE_MS)
+        // An answer stays until the next command: it must not fade while the check mark is up.
+        if (!keep) main.postDelayed(hideBubble, BUBBLE_MS)
+    }
+
+    /** A new turn starts clean: the last answer does not hang over it. */
+    private fun hideBubbleNow() {
+        main.removeCallbacks(hideBubble)
+        val b = say ?: return
+        b.animate().cancel()
+        b.alpha = 0f
+        b.visibility = View.GONE
     }
 
     private val hideBubble = Runnable {
@@ -343,6 +411,20 @@ class OverlayService : Service() {
         orbState = state
         orb?.setState(state)
         orb?.contentDescription = "overlay-orb:" + state.name
+        // One place decides what the bubble says, so there is only ever one voice on the screen.
+        val line = when (state) {
+            OrbState.LISTENING -> "سامعك…"
+            OrbState.SUCCESS, OrbState.ERROR, OrbState.SPEAKING -> answer
+            OrbState.IDLE -> if (orb?.muted == true) "مش سامعك دلوقتي، دوس على الدايرة" else null
+            else -> null
+        }
+        val keep = state == OrbState.SUCCESS || state == OrbState.ERROR || state == OrbState.SPEAKING
+        if (line.isNullOrBlank()) hideBubbleNow() else showBubble(line, keep)
+    }
+
+    /** Keeps the answer with the orb, so the state can show it without a second call. */
+    private fun answerWith(text: String?) {
+        answer = text
     }
 
     // ---- listening ----------------------------------------------------------
@@ -375,6 +457,7 @@ class OverlayService : Service() {
             notify("التعرف على الكلام مش متاح على الجهاز")
             return
         }
+        orb?.setMuted(false)
         val r = rec ?: SpeechRecognizer.createSpeechRecognizer(this).also {
             rec = it
             it.setRecognitionListener(recognizerListener)
@@ -387,16 +470,25 @@ class OverlayService : Service() {
 
     private val recognizerListener = object : RecognitionListener {
         override fun onReadyForSpeech(p: Bundle?) { misses = 0 }
-        override fun onBeginningOfSpeech() {}
+        override fun onBeginningOfSpeech() {
+            // He is talking: the orb says it is hearing him, not that it is still waiting.
+            if (phase == Phase.COMMAND) setOrb(OrbState.HEARING)
+        }
         override fun onRmsChanged(v: Float) {}
         override fun onBufferReceived(b: ByteArray?) {}
-        override fun onEndOfSpeech() {}
+        override fun onEndOfSpeech() {
+            // The words are in: back to the listening face while the recogniser settles.
+            if (phase == Phase.COMMAND) setOrb(OrbState.LISTENING)
+        }
         override fun onEvent(e: Int, p: Bundle?) {}
 
         override fun onPartialResults(p: Bundle?) {
             if (phase != Phase.WAKE) return
             val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            // It is still talking: the only thing worth hearing is «يا نبض», and that cuts it off.
+            if (speaker.busy() && !WakeWord.matches(t)) return
             if (WakeWord.matches(t)) {
+                if (speaker.busy()) runCatching { speaker.stop() }
                 val cmd = WakeWord.command(t)
                 if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
             }
@@ -405,6 +497,25 @@ class OverlayService : Service() {
         override fun onResults(p: Bundle?) {
             misses = 0
             val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            // A guess is not a command: when the recogniser is unsure it asks instead of acting.
+            val sure = p?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)?.firstOrNull() ?: -1f
+            if (sure in 0f..0.55f && t.isNotBlank() && phase == Phase.COMMAND) {
+                NabdLog.record(this@OverlayService, "سمع", "ثقة واطية ($sure): $t")
+                phase = Phase.WORK
+                answerWith("مش سامعك كويس. قول تاني.")
+                setOrb(OrbState.SPEAKING)
+                speakThen(answer.orEmpty())
+                return
+            }
+            // While the answer is still being spoken, only the wake word means anything.
+            if (speaker.busy() && !WakeWord.matches(t)) {
+                scheduleListen(GAP_MS)
+                return
+            }
+            if (speaker.busy() && WakeWord.matches(t)) {
+                runCatching { speaker.stop() }
+                phase = Phase.WAKE
+            }
             when (phase) {
                 Phase.WAKE -> {
                     if (WakeWord.matches(t)) {
@@ -433,7 +544,9 @@ class OverlayService : Service() {
                 // of hammering it, and let him tap the orb when he wants it.
                 misses = 0
                 setOrb(OrbState.IDLE)
-                notify("قول «يا نبض» أو دوس على الدائرة")
+                orb?.setMuted(true)
+                answerWith(null)
+                notify("مش سامعك دلوقتي، دوس على الدايرة")
                 scheduleListen(PAUSE_MS)
                 return
             }
@@ -455,25 +568,69 @@ class OverlayService : Service() {
         if (phase == Phase.WORK) return
         // A new command always wins: whatever is being said stops, the mic opens.
         runCatching { speaker.stop() }
+        hideBubbleNow()
         phase = Phase.COMMAND
+        answerWith(null)
         setOrb(OrbState.LISTENING)
-        showBubble("سامعك…")
         notify("سامعك… قول أمرك")
         scheduleListen(GAP_MS)
     }
 
-    private fun backToWaiting(afterMs: Long) {
+    private fun backToWaiting(afterMs: Long) = returnToListening(afterMs, keepSuccessMs = 0L)
+
+    /**
+     * The turn is over: the microphone is live again at once, and the orb shows the check mark
+     * for a moment before it settles back to idle. The wait for the check mark never delays the
+     * microphone: those are two different things and they used to be one.
+     */
+    private fun returnToListening(afterMs: Long, keepSuccessMs: Long) {
         watchdog?.let { main.removeCallbacks(it) }
         watchdog = null
         NabdLog.record(this, "دايرة", "رجعت أسمع")
         phase = Phase.WAKE
-        setOrb(OrbState.IDLE)
+        if (keepSuccessMs <= 0L) {
+            setOrb(OrbState.IDLE)
+        } else {
+            main.postDelayed({
+                if (!stopping && phase == Phase.WAKE) setOrb(OrbState.IDLE)
+            }, keepSuccessMs)
+        }
         notify("قول «يا نبض» أو دوس على الدائرة")
         scheduleListen(afterMs)
     }
 
     private fun runCommand(text: String) {
         if (phase == Phase.WORK) return
+        hideBubbleNow()
+        // «تراجع» from the orb itself, about the last thing it did.
+        if (Regex("^(تراجع|الغ|الغي|ارجع عن|رجّع|رجع)$").containsMatchIn(text.trim())) {
+            val undo = lastUndo
+            if (undo == null) {
+                phase = Phase.WORK
+                answerWith("مفيش حاجة أتراجع عنها")
+                setOrb(OrbState.ERROR)
+                backToWaiting(0L)
+                return
+            }
+            lastUndo = null
+            runCatching { undo() }
+            phase = Phase.WORK
+            answerWith("تراجعت عن آخر حاجة")
+            setOrb(OrbState.SUCCESS)
+            speakThen("تراجعت عن آخر حاجة")
+            return
+        }
+        // «قولها تاني» without asking the model again.
+        if (Speech.isReplayRequest(text)) {
+            val again = LastReply(this@OverlayService).fresh()
+            if (again != null) {
+                phase = Phase.WORK
+                answerWith(again)
+                setOrb(OrbState.SPEAKING)
+                speakThen(again)
+                return
+            }
+        }
         runCatching { speaker.stop() }
         phase = Phase.WORK
         // If the answer, the voice or the notification ever fails to come back, this turns the
@@ -493,34 +650,39 @@ class OverlayService : Service() {
         pending?.let { main.removeCallbacks(it) }
         pending = null
         runCatching { rec?.cancel() }
+        answerWith(null)
         setOrb(OrbState.THINKING)
+        thinkTone()
         scheduleListen(GAP_MS)
         scope.launch {
             try {
             val res = withContext(Dispatchers.IO) { runCatching { brain.run(text) }.getOrElse { CommandResult(false, "حصلت مشكلة", "مقدرتش أنفّذ الأمر", Danger) } }
             var spoken = res.detail
+            lastUndo = res.undo
             if (res.ok) {
+                answerWith(res.title + "\n" + res.detail)
                 setOrb(OrbState.SUCCESS)
-                showBubble(res.title + "\n" + res.detail)
                 notify(res.title + ": " + res.detail)
             } else {
                 val reply = withContext(Dispatchers.IO) { ask(text) }
                 if (!reply.isNullOrBlank()) {
                     spoken = reply
+                    answerWith(reply)
                     setOrb(OrbState.SUCCESS)
-                    showBubble(reply)
                     notify(reply)
                 } else {
                     spoken = "مش فاهم الأمر ده يا معاذ"
+                    answerWith(spoken)
                     setOrb(OrbState.ERROR)
-                    showBubble(spoken)
                     notify(spoken)
                 }
             }
-            speaker.speak(spoken) {
-                // No wait after the voice: it is listening again the moment it stops talking.
-                if (!stopping) backToWaiting(0L)
-            }
+            LastReply(this@OverlayService).remember(spoken)
+            // The turn comes back the instant the answer exists, not when the voice finishes:
+            // while it is speaking, everything it hears is ignored except «يا نبض», which cuts
+            // the answer off and listens. Waiting for the voice was the hang he kept seeing.
+            returnToListening(0L, keepSuccessMs = 900L)
+            speaker.speak(spoken)
             res.learn?.let { startTeaching(it) }
             } catch (t: Throwable) {
                 // The orb lives in this process: an answer that fails must still give the mic back.
@@ -536,29 +698,59 @@ class OverlayService : Service() {
      */
     private fun startTeaching(command: String) {
         if (!NabdAccessibility.connected()) {
-            showBubble("مش عارف أعمل «$command». شغّل «التحكم في الفون» وأنا أتعلم منك.")
+            answerWith("مش عارف أعمل «$command». شغّل «التحكم في الفون» وأنا أتعلم منك.")
+            setOrb(OrbState.ERROR)
             return
         }
-        showBubble("مش عارف أعمل «$command».\nدوس على المكان اللي تقصده وأنا هفتكره.")
+        answerWith("مش عارف أعمل «$command».\nدوس على المكان اللي تقصده وأنا هفتكره.")
+        // It needs him: press the place. That is WAITING, not idle.
+        setOrb(OrbState.WAITING)
         val asked = NabdAccessibility.learn(
             20_000,
             { lesson ->
                 val saved = lesson.copy(command = command)
                 Lessons.save(this, saved)
-                showBubble("حفظت: «$command» → هدوس على المكان ده المرة الجاية.")
+                answerWith("حفظت: «$command» → هدوس على المكان ده المرة الجاية.")
+                setOrb(OrbState.SUCCESS)
                 notify("حفظت أمر جديد: $command")
                 NabdLog.record(this, "تعليم", Lessons.describe(saved))
             },
             {
-                showBubble("مفيش حاجة اتحفظت. لما تحب، قول الأمر تاني ودوس على المكان.")
+                answerWith("مفيش حاجة اتحفظت. لما تحب، قول الأمر تاني ودوس على المكان.")
+                setOrb(OrbState.IDLE)
             }
         )
-        if (!asked) showBubble("مش قادر أستنى الدوس دلوقتي. جرّب تاني.")
+        if (!asked) {
+            answerWith("مش قادر أستنى الدوس دلوقتي. جرّب تاني.")
+            setOrb(OrbState.ERROR)
+        }
+    }
+
+    private fun online(): Boolean = runCatching {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return@runCatching true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
+
+    /** Says one line and gives the turn straight back. */
+    private fun speakThen(line: String) {
+        backToWaiting(0L)
+        speaker.speak(line)
+    }
+
+    /** A short, quiet tone while it works: he should not have to guess whether it heard him. */
+    private fun thinkTone() {
+        runCatching {
+            val t = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 35)
+            t.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 70)
+            main.postDelayed({ runCatching { t.release() } }, 400)
+        }
     }
 
     private fun ask(text: String): String? {
         val key = BuildConfig.GEMINI_API_KEY
         if (key.isBlank()) return null
+        if (!online()) return Speech.noNetwork()
         return runCatching {
             val model = ModelChoice.resolve(applicationContext, key)
             Gemini.reply(key, model, null, text)
@@ -656,6 +848,23 @@ class OrbView(ctx: Context) : View(ctx) {
     var onDrag: ((Float, Float) -> Unit)? = null
 
     private var state = OrbState.IDLE
+
+    /**
+     * Grey means it cannot hear him. Gold means it can. The orb must never look awake while the
+     * microphone is closed.
+     */
+    var muted = false
+        private set
+
+    fun setMuted(on: Boolean) {
+        if (on == muted) return
+        muted = on
+        alpha = if (on) 0.45f else 1f
+        // The orb's own drawing knows a muted face: let it grey the halo out as well.
+        runCatching { motion.muted = on }
+        invalidate()
+    }
+
     private val motion = OrbMotion()
     private val drawScope = CanvasDrawScope()
     private var last = 0L

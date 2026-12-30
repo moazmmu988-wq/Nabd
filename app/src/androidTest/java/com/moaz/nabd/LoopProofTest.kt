@@ -102,10 +102,10 @@ class LoopProofTest {
         assertNotNull("the outside-the-app control is missing", toggle)
         toggle.click()
         // The floating orb hides itself while نَبْض's own screen is in front — it used to sit on
-        // the header and cover «التحكم». So the test leaves the app the way he would, and the
+        // the header and cover «التحكم» — so the test leaves the app the way he would, and the
         // orb is looked for over the launcher, which is where it is really meant to live.
         dev.pressHome()
-        Thread.sleep(1_200)
+        Thread.sleep(1_500)
         assertNotNull(
             "the floating orb never appeared over the launcher",
             dev.wait(Until.findObject(By.desc("overlay-orb:IDLE")), 20_000)
