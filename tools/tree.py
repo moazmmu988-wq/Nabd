@@ -356,7 +356,7 @@ def short_names(files):
             for rel in files}
 
 
-def cell(text, limit=170):
+def cell(text, limit=150):
     text = " ".join(text.split())
     if len(text) > limit:
         text = text[:limit - 1].rstrip() + "…"
@@ -367,8 +367,11 @@ def render(root, files, texts, areas, sidecar, sidecar_errors):
     owner_of = {}
     conflicts = {}
     for rel in files:
+        override = sidecar.get(rel, {}).get("owner")
         hits = [a["id"] for a in areas if any(matches(p, rel) for p in a["paths"])]
-        if len(hits) == 1:
+        if override:
+            owner_of[rel] = override
+        elif len(hits) == 1:
             owner_of[rel] = hits[0]
         elif len(hits) > 1:
             owner_of[rel] = "CONFLICT"
@@ -473,7 +476,7 @@ def render(root, files, texts, areas, sidecar, sidecar_errors):
         purpose = entry.get("purpose") or "**UNMAPPED**"
         owner = owner_of.get(rel)
         if entry.get("owner"):
-            owner = entry["owner"] + " (file)"
+            owner = "`%s` (this file)" % entry["owner"]
         elif owner == "CONFLICT":
             owner = "**CONFLICT** " + ", ".join(conflicts.get(rel, []))
         elif not owner:
@@ -484,8 +487,8 @@ def render(root, files, texts, areas, sidecar, sidecar_errors):
         users = sorted(short[u] for u in used_by[rel])
         add("| `%s` | %s | %s | %s | %s |" % (
             rel, cell(purpose), owner,
-            cell(", ".join(deps), 120) if deps else "—",
-            cell(", ".join(users), 120) if users else "—"))
+            cell(", ".join(deps), 100) if deps else "—",
+            cell(", ".join(users), 100) if users else "—"))
     add("")
 
     add("## Edges")
