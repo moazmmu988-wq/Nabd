@@ -48,6 +48,8 @@ areas:
       - app/src/main/java/com/moaz/nabd/Voice.kt
       - app/src/main/java/com/moaz/nabd/WakeWord.kt
       - app/src/main/java/com/moaz/nabd/Speech.kt
+      - app/src/main/java/com/moaz/nabd/MicGate.kt
+      - app/src/main/java/com/moaz/nabd/CommandQueue.kt
   - id: execution
     title: Seeing another app's screen and acting on it
     owner: execution
@@ -88,7 +90,6 @@ areas:
     title: The eyes. Proves a build on a real emulator; never edits app code
     owner: verification
     paths:
-      - tools/fetch-apks.sh
       - tools/verify-emulator.py
       - .github/workflows/verify.yml
   - id: shared
@@ -115,11 +116,22 @@ files:
   docs/TEAM.md: "The working rules: who edits what, how a new file gets documented, and how the tree stays true."
   docs/SPLIT.md: "The owners and the exact files each one holds, plus the shared list that goes through main. Every file in the repo is in exactly one of those places."
   tools/emulator-suite.sh: "The emulator suite itself: installs the APKs, drives every test class, collects the screenshots, and fails the run only at the end. Called by one line in build.yml because the runner feeds that value to sh one line at a time."
+  tools/hunt.sh: "The single line the hunt workflow hands the emulator: it picks bash or python3 for the named hunt and runs it. It exists because the runner feeds that value to sh one line at a time."
+  tools/fetch-apks.sh: "Downloads the apks artifact of one build run (the one named, or the newest build of main) and unpacks it where a hunt or a verification pass expects it."
+  tools/hunt-commands.py: "The command hunt: says the sentences a person actually says, feeds them through the debug receiver, and writes down the answer, the orb's line and a screenshot for each. Nothing in it changes the app."
+  tools/hunt-seed-log.py: "Writes the app's own log preference file with sixty real-looking lines, including deliberately long commands, so the home strip can be photographed against real content."
+  tools/hunt-seed-long.py: "Fills the app's database with the awkward content a person really produces: a long note, a long task, a long reminder, a seven-figure amount, more rows than fit on one screen."
+  tools/hunt-tap.py: "Prints the centre of the innermost view whose content-description matches, so a hunt can tap a chip inside a card instead of the card around it."
+  tools/hunt-shots.sh: "Photographs every screen of نَبْض at his phone's resolution and writes a manifest of what each shot was meant to be. It asserts nothing: the pictures are the deliverable."
   tools/tree.py: "Reads the working tree and docs/owners.yml and writes TREE.md. Standard library only, no build dependency, so it can never block the APK."
+  app/src/main/java/com/moaz/nabd/MicGate.kt: "The microphone's gate, one per process: how long since the last open, how many refusals in a row, and when to stop trying. Every path that opens the recogniser asks it first, so a service restarting in a loop cannot open the microphone twenty times in an instant."
+  app/src/main/java/com/moaz/nabd/CommandQueue.kt: "The commands he says while a turn is still running: kept in the order he said them, answered one after another, with a ceiling on how long the next one waits. A sentence said in the same breath as the last one is no longer swallowed."
   README.md: "What نَبْض is, the APK link, the motion spec, the voice flow and the tests."
   .gitignore: "Build output, caches and local junk that must never be committed."
-  .github/workflows/build.yml: "The app build: one Gradle run for tests and all three APKs, publish to the latest release with the tag moved to this commit, then the emulator suite on API 33. Docs and map pushes are excluded so they never start or cancel a build, and only a build of main may publish, so a branch build can never replace the APK."
+  .github/workflows/build.yml: "The app build: one Gradle run for tests and all three APKs, then publish to the latest release with the tag moved to this commit. Docs and map pushes are excluded so they never start a build, and only a build of main may publish, so a branch build can never replace the APK. The emulator pass is not here: a job in this file died with the run the next push replaced."
+  .github/workflows/emulator.yml: "The proof, on its own workflow with its own concurrency group: when a build of main succeeds it takes that run's APKs and drives every test class on an API 33 emulator, then uploads the screenshots and the logcat. No push can cancel it halfway."
   .github/workflows/tree.yml: "Regenerates TREE.md on every push and commits it back. Separate from the app build and allowed to fail, so it can never block a release."
+  .github/workflows/hunt.yml: "The one hunt workflow, for every hunter: a dispatch names the script under tools/ it should run (and any arguments), it fetches one exact build's APKs, drives them on an emulator, and uploads what the app answered and what the screens looked like. It never publishes and never touches main."
   build.gradle.kts: "Root Gradle file: the Android and Kotlin plugins, applied by the app module."
   settings.gradle.kts: "Gradle settings: repositories and the single app module."
   gradle.properties: "Gradle memory, AndroidX flags, and the build cache that lets CI skip a task whose inputs have not changed."
@@ -183,6 +195,9 @@ files:
   app/src/test/java/com/moaz/nabd/EgyptianGapsTest.kt: "The sentences it gets wrong today, pinned by name. Passes while the list is exactly right; goes red the moment one of them starts working, so the fix is written down instead of remembered."
   app/src/test/java/com/moaz/nabd/OrbHonestyTest.kt: "The orb never shows a state it is not in: the bubble only says what the orb is doing, no answer from the command before survives into the next one, and a closed microphone says it cannot hear."
   app/src/test/java/com/moaz/nabd/OrbMotionTest.kt: "The drawing by its numbers: gold while it can hear and grey when the microphone is closed, no rings leave a deaf orb, a tick draws itself in instead of being a screenshot, and a frozen frame is the frame it claims to be."
+  app/src/test/java/com/moaz/nabd/MicGateTest.kt: "The gate by its numbers: the floor between opens, the refusals counted in a row, the stop after too many, and a fresh process starting from a clean count."
+  app/src/test/java/com/moaz/nabd/CommandQueueTest.kt: "The queue by its numbers: the order he said them in, nothing dropped when three arrive at once, and the wait that runs a queued command anyway."
+  app/src/test/java/com/moaz/nabd/HuntEightTest.kt: "The eight defects the 21:20 hunt found in the command layer, each one pinned by name so the fix cannot quietly come undone."
   app/src/androidTest/assets/voice_test.wav: "A short spoken sample the instrumented voice tests send to Gemini."
   app/src/androidTest/java/com/moaz/nabd/OrbTest.kt: "Photographs the orb at pinned instants and checks the motion against the spec."
   app/src/androidTest/java/com/moaz/nabd/SplashTest.kt: "Photographs the splash at pinned instants and checks the opening sequence."

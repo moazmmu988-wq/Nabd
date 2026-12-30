@@ -20,7 +20,8 @@ object Egyptian {
         SPEND, MY_TASKS, DONE_TASK, REPEAT, CORRECTION, TIME_NOW,
         VOLUME_UP, VOLUME_DOWN, MUTE, MUSIC, FLASHLIGHT,
         HOME, RECENTS, SHADE, COPY, PASTE, PREFERENCE, SEND, CONFIRM, NOTIFY_ALOUD_ON, NOTIFY_ALOUD_OFF,
-        TIMER_CANCEL, TIMER_LEFT, LOG_LAST,
+        TIMER_CANCEL, TIMER_LEFT, TIMER_RESUME, LOG_LAST,
+        MY_MONEY,
         HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
         UNKNOWN
     }
@@ -287,6 +288,57 @@ object Egyptian {
      * «واتساب» opens it while a bare «فرنسا» is left as a question. Never invents a target:
      * [Kind.UNKNOWN] when the words do not add up to something it can do.
      */
+    /**
+     * What is left of a reminder once the asking and the time are gone: «فكرني بكرة الساعة 9
+     * أجيب دوا» leaves «أجيب دوا». Empty means the sentence was nothing but a time, and the
+     * caller asks what it is about instead of storing «نبهني بعد ساعة» as the reminder itself.
+     */
+    fun reminderSubject(text: String): String = text
+        .replace(Regex("فكرني|فكّرني|ذكرني|نبهني|نبهنى|افتكرني|تذكير|ذكرنى|فكرنى"), " ")
+        .replace(Regex("بعد بكرة|بكرة|بكره|النهاردة|انهارده|اليوم|الليلة|الليله"), " ")
+        .replace(Regex("الساعة\\s*\\d{1,2}(:\\d{1,2})?|الساعه\\s*\\d{1,2}(:\\d{1,2})?"), " ")
+        .replace(Regex("الصبح|صباحا|بالليل|مساء|العصر|المغرب|بعد الضهر"), " ")
+        .replace(Regex("بعد\\s+\\S+"), " ")
+        .replace(
+            Regex(
+                "نص ساعة|نص ساعه|ربع ساعة|ربع ساعه|ساعة|ساعه|دقيقة|دقيقه|دقايق|دقائق|ثانية|ثواني"
+            ), " "
+        )
+        .replace(Regex("(?<![\\p{L}])(في|ف|على|علي|من|الساعة|الساعه)(?![\\p{L}])"), " ")
+        .replace(Regex("\\d+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    /**
+     * The clock reading in a sentence: «الساعة 9»، «9:30»، «الساعة 9 ونص بالليل».
+     *
+     * Null when nothing was said about the hour, and null as well when the hour cannot exist:
+     * «الساعة 25» used to be quietly clamped to 11pm, which is a reminder he never gets.
+     */
+    fun clockTime(text: String): Pair<Int, Int>? {
+        var hour = -1
+        var minute = 0
+        Regex("الساعة\\s*(\\d{1,2})(?::(\\d{1,2}))?").find(text)?.let {
+            hour = it.groupValues[1].toInt()
+            if (it.groupValues[2].isNotEmpty()) minute = it.groupValues[2].toInt()
+        } ?: Regex("(\\d{1,2}):(\\d{2})").find(text)?.let {
+            hour = it.groupValues[1].toInt()
+            minute = it.groupValues[2].toInt()
+        } ?: Regex("(?:الساعة|الساعه)\\s*(\\d{1,2})").find(text)?.let {
+            hour = it.groupValues[1].toInt()
+        }
+        if (hour < 0) return null
+        if (hour > 23 || minute > 59) return null
+        if (Regex("بالليل|مساء|العصر|المغرب|بعد الضهر").containsMatchIn(text) && hour < 12) hour += 12
+        if (Regex("الصبح|صباح|الفجر").containsMatchIn(text) && hour == 12) hour = 0
+        if (Regex("ونص|و نص").containsMatchIn(text)) minute = 30
+        if (Regex("الا ربع|إلا ربع").containsMatchIn(text)) {
+            hour = if (hour == 0) 23 else hour - 1
+            minute = 45
+        }
+        return hour to minute
+    }
+
     fun parse(clause: String, knows: (String) -> Boolean = { false }): Step {
         val c = Clause(clause)
         if (c.n == 0) return Step(Kind.UNKNOWN, original = clause)
@@ -363,6 +415,15 @@ object Egyptian {
             )
         ) {
             return Step(Kind.TIME_NOW, original = clause)
+        }
+        // «ايه مالي» / «فلوسي راحت فين»: the same total, without him having to say «صرفت».
+        if (c.has("مالي", "فلوسي", "مصاريفي", "حسابي", "كفيتي")) {
+            val whenPart = when {
+                c.has("نهارده", "انهارده", "يوم") -> "اليوم"
+                c.has("شهر") -> "الشهر"
+                else -> "الكل"
+            }
+            return Step(Kind.MY_MONEY, target = whenPart, original = clause)
         }
         if (c.has(*SPEND_WORDS.toTypedArray()) && c.has("كام", "قد", "بكام")) {
             val whenPart = when {
@@ -483,8 +544,10 @@ object Egyptian {
             // «فاضل كام على المؤقت» is a question, «وقف المؤقت» is the off switch.
             val left = c.has("فاضل", "باقي", "كام", "قد")
             val stop = c.has("وقف", "الغي", "امسح", "اقفل", "شيل", "الغيه", "بطلي")
+            val again = c.has("كمل", "كمّل", "كملها", "كمّلها", "استمر", "رجع", "رجّع")
             if (left) return Step(Kind.TIMER_LEFT, original = clause)
             if (stop) return Step(Kind.TIMER_CANCEL, original = clause)
+            if (again) return Step(Kind.TIMER_RESUME, original = clause)
             return Step(Kind.TIMER, original = clause)
         }
         if (c.has(*REMIND_WORDS.toTypedArray())) {
