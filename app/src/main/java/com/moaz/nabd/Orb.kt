@@ -107,8 +107,9 @@ enum class OrbState(val label: String) {
         this == THINKING -> "بفهم الأمر…"
         this == ACTING -> "بنفّذ على الشاشة…"
         this == WAITING -> "مستني منك دوسة"
-        this == SPEAKING, this == SUCCESS -> answer
+        this == SPEAKING || this == SUCCESS -> answer
         this == ERROR -> answer ?: "مش عارف أعملها"
+        else -> null
     }
 
     /**
