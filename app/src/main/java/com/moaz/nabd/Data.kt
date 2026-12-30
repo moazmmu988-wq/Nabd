@@ -7,33 +7,49 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import org.json.JSONArray
 import org.json.JSONObject
 
 data class Tx(val id: Long, val amount: Int, val note: String, val cat: String, val type: String, val ts: Long)
 data class Task(val id: Long, val title: String, val high: Boolean, val done: Boolean)
 data class Rem(val id: Long, val title: String, val timeLabel: String, val at: Long)
 
-private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "nabd.db", null, 1) {
+/** Rows the design preview started with, by their exact text, so they can be removed once. */
+private val PREVIEW_TX = arrayOf("قهوة وفطار", "بنزين العربية", "فاتورة الإنترنت", "فيتامينات وصيدلية")
+private val PREVIEW_TASKS = arrayOf("مراجعة عرض المشروع النهائي", "تجديد اشتراك الجيم")
+private val PREVIEW_REMS = arrayOf("مكالمة مهندس التصميم", "موعد دكتور الأسنان")
+
+private class Db(ctx: Context) : SQLiteOpenHelper(ctx, "nabd.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE tx(id INTEGER PRIMARY KEY AUTOINCREMENT, amount INTEGER, note TEXT, cat TEXT, type TEXT, ts INTEGER)")
         db.execSQL("CREATE TABLE task(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, high INTEGER, done INTEGER, ts INTEGER)")
         db.execSQL("CREATE TABLE rem(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, timeLabel TEXT, at INTEGER, ts INTEGER)")
         db.execSQL("CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT)")
+        db.execSQL("INSERT OR REPLACE INTO meta(k,v) VALUES('income','0')")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) dropPreviewSeed(db)
+    }
+
+    /** The demo content from the preview: removed from an install that already showed it, and
+     *  nothing he typed himself is touched (his rows carry his own wording). */
+    private fun dropPreviewSeed(db: SQLiteDatabase) {
+        fun args(a: Array<String>) = a.joinToString(",") { "'" + it.replace("'", "''") + "'" }
+        db.delete("tx", "note IN (" + args(PREVIEW_TX) + ")", null)
+        db.delete("task", "title IN (" + args(PREVIEW_TASKS) + ")", null)
+        db.delete("rem", "title IN (" + args(PREVIEW_REMS) + ")", null)
+        db.execSQL("UPDATE meta SET v='0' WHERE k='income' AND v='18500'")
+    }
 }
 
 /**
- * The local database behind every screen. The first launch is seeded with the preview's own
- * starting numbers so the app opens looking exactly like the file he sent; from then on
- * everything he does is written here.
+ * The local database behind every screen. It opens empty: the preview's starting numbers were
+ * demo content and are gone, so the first screen he sees is his own.
  */
 class Store(ctx: Context) {
     private val helper = Db(ctx)
 
-    var income by mutableStateOf(18500)
+    var income by mutableStateOf(0)
         private set
     var txs by mutableStateOf<List<Tx>>(emptyList())
         private set
@@ -43,39 +59,7 @@ class Store(ctx: Context) {
         private set
 
     init {
-        seedIfEmpty()
         reload()
-    }
-
-    private fun seedIfEmpty() {
-        val db = helper.readableDatabase
-        val empty = db.rawQuery("SELECT COUNT(*) FROM tx", null).use { it.moveToFirst() && it.getInt(0) == 0 }
-        if (!empty) return
-        val w = helper.writableDatabase
-        fun tx(a: Int, n: String, c: String) {
-            w.insert("tx", null, ContentValues().apply {
-                put("amount", a); put("note", n); put("cat", c); put("type", "EXPENSE"); put("ts", System.currentTimeMillis())
-            })
-        }
-        tx(145, "قهوة وفطار", "طعام ومشروبات")
-        tx(320, "بنزين العربية", "مواصلات")
-        tx(480, "فاتورة الإنترنت", "فواتير")
-        tx(260, "فيتامينات وصيدلية", "صحة")
-        fun task(t: String, high: Boolean) {
-            w.insert("task", null, ContentValues().apply {
-                put("title", t); put("high", if (high) 1 else 0); put("done", 0); put("ts", System.currentTimeMillis())
-            })
-        }
-        task("مراجعة عرض المشروع النهائي", true)
-        task("تجديد اشتراك الجيم", false)
-        fun rem(t: String, whenLabel: String, at: Long) {
-            w.insert("rem", null, ContentValues().apply {
-                put("title", t); put("timeLabel", whenLabel); put("at", at); put("ts", System.currentTimeMillis())
-            })
-        }
-        rem("مكالمة مهندس التصميم", "اليوم الساعة 4:00 م", System.currentTimeMillis() + 3 * 3600_000L)
-        rem("موعد دكتور الأسنان", "بكرة الساعة 6:00 م", System.currentTimeMillis() + 27 * 3600_000L)
-        w.insert("meta", null, ContentValues().apply { put("k", "income"); put("v", "18500") })
     }
 
     fun reload() {
@@ -96,7 +80,7 @@ class Store(ctx: Context) {
             out
         }
         income = db.rawQuery("SELECT v FROM meta WHERE k='income'", null).use {
-            if (it.moveToFirst()) it.getString(0).toIntOrNull() ?: 18500 else 18500
+            if (it.moveToFirst()) it.getString(0).toIntOrNull() ?: 0 else 0
         }
     }
 

@@ -16,7 +16,7 @@ import java.net.URL
 object Gemini {
 
     /** Point this at a proxy and the key never has to exist in the APK. */
-    private const val BASE = "https://generativelanguage.googleapis.com/v1beta"
+    const val BASE = "https://generativelanguage.googleapis.com/v1beta"
 
     /**
      * Model ids are checked against the live list before use: Google retires ids for new
@@ -185,9 +185,9 @@ object Gemini {
 
     // ---- http ------------------------------------------------------------
 
-    private fun get(url: String, key: String): Pair<Int, String> = request(url, key, null)
+    internal fun get(url: String, key: String): Pair<Int, String> = request(url, key, null)
 
-    private fun post(url: String, key: String, body: String): Pair<Int, String> =
+    internal fun post(url: String, key: String, body: String): Pair<Int, String> =
         request(url, key, body)
 
     private fun request(url: String, key: String, body: String?): Pair<Int, String> {
@@ -229,5 +229,113 @@ object ModelChoice {
         val chosen = Gemini.chooseModel(Gemini.listModels(key))
         prefs.edit().putString(KEY, chosen).apply()
         return chosen
+    }
+}
+
+/**
+ * Gemini's own speech model. Its voice is the one that sounds like a person; the device engine
+ * stays as the fallback for when there is no key or no network.
+ */
+object GeminiTts {
+
+    class Audio(val pcm: ByteArray, val sampleRate: Int)
+
+    /** Gravelly first: Algenib is the gruff one, the rest are deep and firm behind it. */
+    private val VOICES = listOf("Algenib", "Charon", "Orus", "Iapetus", "Fenrir")
+    private val PREFERRED_MODELS = listOf(
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-pro-preview-tts"
+    )
+
+    private const val PREFS = "nabd"
+    private const val KEY_MODEL = "tts_model"
+
+    fun listModels(key: String): List<String> {
+        val (code, body) = Gemini.get("${Gemini.BASE}/models?pageSize=200", key)
+        if (code != 200) throw Gemini.ApiError("مفيش موديل صوت متاح للمفتاح ده.", code)
+        val arr = org.json.JSONObject(body).optJSONArray("models") ?: return emptyList()
+        val out = ArrayList<String>()
+        for (i in 0 until arr.length()) {
+            val m = arr.getJSONObject(i)
+            val name = m.optString("name").removePrefix("models/")
+            if (!name.lowercase().contains("tts")) continue
+            val methods = m.optJSONArray("supportedGenerationMethods")
+            var can = false
+            if (methods != null) for (j in 0 until methods.length()) {
+                if (methods.getString(j) == "generateContent") can = true
+            }
+            if (can) out.add(name)
+        }
+        return out
+    }
+
+    fun chooseModel(models: List<String>): String? {
+        for (p in PREFERRED_MODELS) if (models.contains(p)) return p
+        return models.firstOrNull { it.contains("flash") } ?: models.firstOrNull()
+    }
+
+    private fun resolveModel(ctx: Context, key: String): String {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.getString(KEY_MODEL, null)?.let { if (it.isNotBlank()) return it }
+        val chosen = chooseModel(listModels(key)) ?: throw Gemini.ApiError("مفيش موديل صوت متاح للمفتاح ده.", 404)
+        prefs.edit().putString(KEY_MODEL, chosen).apply()
+        return chosen
+    }
+
+    /**
+     * Says [text] the way he asked for it: a deep, gruff Egyptian man, unhurried.
+     * Returns raw 16-bit mono PCM; the caller plays it and waits for the last frame.
+     */
+    fun synth(ctx: Context, key: String, text: String, voice: String = VOICES.first()): Audio {
+        val model = resolveModel(ctx, key)
+        val instruction = "اقرأ الكلام ده بصوت راجل مصري عميق وخشن، ببطء طبيعي وثقة، من غير مبالغة:\n"
+        val body = org.json.JSONObject()
+            .put(
+                "contents",
+                org.json.JSONArray().put(
+                    org.json.JSONObject().put(
+                        "parts",
+                        org.json.JSONArray().put(org.json.JSONObject().put("text", instruction + text))
+                    )
+                )
+            )
+            .put(
+                "generationConfig",
+                org.json.JSONObject()
+                    .put("responseModalities", org.json.JSONArray().put("AUDIO"))
+                    .put(
+                        "speechConfig",
+                        org.json.JSONObject().put(
+                            "voiceConfig",
+                            org.json.JSONObject().put(
+                                "prebuiltVoiceConfig",
+                                org.json.JSONObject().put("voiceName", voice)
+                            )
+                        )
+                    )
+            )
+            .toString()
+
+        val (code, response) = Gemini.post("${Gemini.BASE}/models/$model:generateContent", key, body)
+        if (code != 200) throw Gemini.ApiError("صوت Gemini مش راضي يشتغل (كود $code).", code)
+
+        val root = org.json.JSONObject(response)
+        val cand = root.optJSONArray("candidates")?.optJSONObject(0)
+            ?: throw Gemini.ApiError("مفيش صوت رجع من Gemini.", code)
+        val parts = cand.optJSONObject("content")?.optJSONArray("parts")
+            ?: throw Gemini.ApiError("مفيش صوت رجع من Gemini.", code)
+        var pcm: ByteArray? = null
+        var rate = 24_000
+        for (i in 0 until parts.length()) {
+            val inline = parts.getJSONObject(i).optJSONObject("inlineData") ?: continue
+            val data = inline.optString("data")
+            if (data.isBlank()) continue
+            pcm = Base64.decode(data, Base64.DEFAULT)
+            val mime = inline.optString("mimeType")
+            Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull()?.let { rate = it }
+            break
+        }
+        val bytes = pcm ?: throw Gemini.ApiError("مفيش صوت رجع من Gemini.", code)
+        return Audio(bytes, rate)
     }
 }

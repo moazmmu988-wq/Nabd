@@ -2,6 +2,12 @@ package com.moaz.nabd
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +18,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Little-endian 16-bit mono WAV, used when audio goes to Gemini instead of the recogniser. */
 object Wav {
@@ -30,6 +37,111 @@ object Wav {
         le32(sampleRate); le32(sampleRate * 2); le16(2); le16(16)
         out.write("data".toByteArray()); le32(dataLen); out.write(pcm)
         return out.toByteArray()
+    }
+}
+
+/** Asks for the audio path the way an assistant does, so nothing else grabs it mid-sentence. */
+internal class AudioFocus(private val ctx: Context) {
+    private var request: AudioFocusRequest? = null
+
+    private fun attrs() = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
+    fun request() {
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val r = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs())
+                .setWillPauseWhenDucked(true)
+                .build()
+            request = r
+            runCatching { am.requestAudioFocus(r) }
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { am.requestAudioFocus({ }, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) }
+        }
+    }
+
+    fun abandon() {
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            request?.let { runCatching { am.abandonAudioFocusRequest(it) } }
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { am.abandonAudioFocus { } }
+        }
+        request = null
+    }
+}
+
+/**
+ * Plays 16-bit mono PCM and does not return until the device says it played every frame.
+ * The old engine could be cut mid-sentence when something else took the audio path; writing
+ * the whole buffer here and waiting on the playback head is what makes the sentence finish.
+ */
+object PcmPlayer {
+    /** @return frames the device reports playing, or -1 when no track could be opened. */
+    fun play(ctx: Context, pcm: ByteArray, sampleRate: Int, cancelled: () -> Boolean = { false }): Int {
+        if (pcm.isEmpty()) return 0
+        val minBuf = runCatching {
+            AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        }.getOrDefault(4096)
+        val bufSize = maxOf(minBuf, 8192)
+        val track = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufSize)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+            } else {
+                @Suppress("DEPRECATION")
+                AudioTrack(
+                    AudioManager.STREAM_MUSIC, sampleRate, AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, bufSize, AudioTrack.MODE_STREAM
+                )
+            }
+        }.getOrNull() ?: return -1
+
+        val focus = AudioFocus(ctx)
+        focus.request()
+        try {
+            track.play()
+            val chunk = maxOf(2048, minBuf)
+            var off = 0
+            while (off < pcm.size) {
+                if (cancelled()) break
+                val n = minOf(chunk, pcm.size - off)
+                val wrote = track.write(pcm, off, n)
+                if (wrote <= 0) break
+                off += wrote
+            }
+            val totalFrames = pcm.size / 2
+            val deadline = System.currentTimeMillis() + 90_000
+            while (!cancelled() && track.playbackHeadPosition < totalFrames && System.currentTimeMillis() < deadline) {
+                Thread.sleep(15)
+            }
+            Thread.sleep(80)
+            return track.playbackHeadPosition
+        } finally {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+            focus.abandon()
+        }
     }
 }
 
@@ -82,15 +194,7 @@ class Listener(
                 onError(msg)
             }
         })
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
-            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "ar-EG")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-        }
-        runCatching { rec.startListening(intent) }
+        runCatching { rec.startListening(intent(ctx)) }
         listening = true
     }
 
@@ -103,67 +207,130 @@ class Listener(
         sr = null
         listening = false
     }
+
+    companion object {
+        fun intent(ctx: Context): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "ar-EG")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        }
+    }
 }
 
-/** Speaks in Egyptian Arabic with the device's own TTS. */
-class Speaker(ctx: Context) {
-    private val handler = Handler(Looper.getMainLooper())
+/**
+ * The voice. Gemini's own speech model first, in a deep gruff Egyptian voice, played through
+ * [PcmPlayer]; the device's engine only when there is no key or no network, and even then tuned
+ * low and heavy rather than light.
+ */
+class Speaker(private val ctx: Context) {
+    private val app = ctx.applicationContext
+    private val main = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
-    private var pending: (() -> Unit)? = null
-    var ready = false
+    private var ttsReady = false
+    private val busy = AtomicBoolean(false)
+    @Volatile private var generation = 0
+    @Volatile var lastSource = "none"
         private set
 
     init {
-        tts = TextToSpeech(ctx.applicationContext) { status ->
+        tts = TextToSpeech(app) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                var r = runCatching { tts?.setLanguage(Locale("ar", "EG")) }.getOrNull()
+                val t = tts ?: return@TextToSpeech
+                var r = runCatching { t.setLanguage(Locale("ar", "EG")) }.getOrNull()
                 if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    r = runCatching { tts?.setLanguage(Locale("ar")) }.getOrNull()
+                    r = runCatching { t.setLanguage(Locale("ar")) }.getOrNull()
                 }
-                ready = r != null && r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
-                tts?.setSpeechRate(0.98f)
-                tts?.setPitch(1.0f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                ttsReady = r != null && r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
+                t.setPitch(DEEP_PITCH)
+                t.setSpeechRate(0.94f)
+                runCatching { t.voices?.let { vs -> pickDeepest(vs)?.let { t.voice = it } } }
+                t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) = finish()
-                    override fun onError(utteranceId: String?) = finish()
+                    override fun onDone(utteranceId: String?) { busy.set(false) }
+                    override fun onError(utteranceId: String?) { busy.set(false) }
                 })
             }
         }
     }
 
-    private fun finish() {
-        handler.post {
-            val cb = pending
-            pending = null
-            cb?.invoke()
-        }
+    /** Prefers a male Arabic voice and, among those, the highest quality one the engine has. */
+    private fun pickDeepest(voices: Set<android.speech.tts.Voice>): android.speech.tts.Voice? {
+        val arabic = voices.filter { it.locale.language == "ar" && !it.isNetworkConnectionRequired }
+        if (arabic.isEmpty()) return null
+        val male = arabic.filter { it.name.contains("male", true) && !it.name.contains("female", true) }
+        val pool = if (male.isNotEmpty()) male else arabic
+        return pool.maxByOrNull { it.quality }
     }
 
     fun speak(text: String, onDone: (() -> Unit)? = null) {
+        if (text.isBlank()) { onDone?.invoke(); return }
+        val id = ++generation
+        stopPlayback()
+        busy.set(true)
+        val key = BuildConfig.GEMINI_API_KEY
+        if (key.isBlank()) {
+            speakWithDevice(text, id, onDone)
+            return
+        }
+        val worker = Thread {
+            val audio = runCatching { GeminiTts.synth(app, key, text) }.getOrNull()
+            if (id != generation) return@Thread
+            if (audio != null && audio.pcm.isNotEmpty()) {
+                lastSource = "gemini"
+                PcmPlayer.play(app, audio.pcm, audio.sampleRate) { id != generation }
+                busy.set(false)
+                if (id == generation) main.post { onDone?.invoke() }
+                return@Thread
+            }
+            main.post { speakWithDevice(text, id, onDone) }
+        }
+        worker.isDaemon = true
+        worker.name = "nabd-voice"
+        worker.start()
+    }
+
+    private fun speakWithDevice(text: String, id: Int, onDone: (() -> Unit)?) {
         val t = tts
-        if (t == null || !ready || text.isBlank()) {
+        if (t == null || !ttsReady) {
+            busy.set(false)
             onDone?.invoke()
             return
         }
-        pending = onDone
-        val ok = runCatching { t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nabd-" + System.nanoTime()) }
-            .getOrDefault(-1)
+        lastSource = "device"
+        t.setPitch(DEEP_PITCH)
+        t.setSpeechRate(0.94f)
+        val ok = runCatching {
+            t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nabd-$id")
+        }.getOrDefault(-1)
         if (ok != TextToSpeech.SUCCESS) {
-            pending = null
+            busy.set(false)
             onDone?.invoke()
+            return
         }
+        main.postDelayed({
+            if (id == generation && !busy.get()) onDone?.invoke()
+        }, 60_000)
     }
 
-    fun stop() {
-        pending = null
+    private fun stopPlayback() {
+        generation++
+        busy.set(false)
         runCatching { tts?.stop() }
     }
+
+    fun stop() = stopPlayback()
 
     fun shutdown() {
-        pending = null
-        runCatching { tts?.stop() }
+        stopPlayback()
         runCatching { tts?.shutdown() }
         tts = null
+    }
+
+    companion object {
+        /** Deeper and heavier than the engine's default; that default is what sounded light. */
+        const val DEEP_PITCH = 0.72f
     }
 }

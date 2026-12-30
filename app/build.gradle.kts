@@ -12,8 +12,8 @@ android {
         applicationId = "com.moaz.nabd"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Injected at build time from the CI secret; never committed, never in gradle.properties.
         val geminiKey = (project.findProperty("nabd.geminiKey") as String?) ?: ""

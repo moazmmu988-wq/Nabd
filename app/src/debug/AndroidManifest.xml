@@ -7,5 +7,14 @@
             android:name=".Harness"
             android:exported="true"
             android:theme="@style/Theme.Nabd" />
+
+        <!-- Debug only: the emulator cannot speak, so a recognised phrase is injected here. -->
+        <receiver
+            android:name=".DebugHeardReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.moaz.nabd.DEBUG_HEARD" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

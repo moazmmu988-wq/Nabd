@@ -214,6 +214,18 @@ fun CommandPill(onSubmit: (String) -> Unit) {
     }
 }
 
+/** The little gold-outlined pill used for the intro replay and the outside-the-app orb. */
+@Composable
+fun ActionChip(label: String, desc: String, active: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50))
+            .background(if (active) Gold.copy(alpha = 0.18f) else CardDark.copy(alpha = 0.8f))
+            .border(1.dp, if (active) Gold.copy(alpha = 0.7f) else Gold.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 6.dp)
+            .semantics { contentDescription = desc }
+    ) { Text(label, style = if (active) GoldTextStyle else GoldTextStyle.copy(color = Gold.copy(alpha = 0.85f))) }
+}
+
 @Composable
 fun ChipRow(onChip: (String) -> Unit) {
     Row(
@@ -234,7 +246,7 @@ fun ChipRow(onChip: (String) -> Unit) {
 @Composable
 fun KpiRow(store: Store) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Kpi("مصروف اليوم", store.txs.firstOrNull()?.amount?.toString() ?: "0", "ج.م", Gold, Modifier.weight(1f))
+        Kpi("مصروف اليوم", fmt(store.spentToday), "ج.م", Gold, Modifier.weight(1f))
         Kpi("مهام معلّقة", store.openTasks.toString(), "مهمة", Success, Modifier.weight(1f))
         Kpi("تذكيرات", store.rems.size.toString(), "موعد", Amber, Modifier.weight(1f))
     }
@@ -262,10 +274,12 @@ fun HomeTab(
     orbState: OrbState,
     status: String,
     result: CommandResult?,
+    overlayOn: Boolean = false,
     onOrbTap: () -> Unit,
     onCommand: (String) -> Unit,
     onUndo: () -> Unit,
     onReplay: () -> Unit,
+    onToggleOverlay: () -> Unit = {},
     frozenOrbMs: Long? = null
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -280,6 +294,15 @@ fun HomeTab(
                     .clickable { onReplay() }.padding(horizontal = 12.dp, vertical = 6.dp)
                     .semantics { contentDescription = "replay-intro" }
             ) { Text("✦ عرض الدخول", style = GoldTextStyle) }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionChip(
+                label = if (overlayOn) "◼ الدايرة شغالة — وقّفها" else "◎ شغّل الدايرة برة التطبيق",
+                desc = "overlay-toggle",
+                active = overlayOn,
+                onClick = onToggleOverlay
+            )
         }
 
         if (timer.running) TimerBanner(timer, { timer.togglePause() }, { timer.cancel() })
@@ -323,9 +346,9 @@ fun ExpensesTab(store: Store) {
         Spacer(Modifier.height(12.dp))
         GlassCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("صافي الرصيد", style = KpiLabelStyle)
+                Text(if (store.income > 0) "صافي الرصيد" else "إجمالي المصاريف", style = KpiLabelStyle)
                 Text(
-                    "${fmt(store.balance)} ج.م",
+                    "${fmt(if (store.income > 0) store.balance else store.totalExpenses)} ج.م",
                     style = st(24f, FontWeight.Bold),
                     modifier = Modifier.semantics { contentDescription = "balance" }
                 )
@@ -351,6 +374,13 @@ fun ExpensesTab(store: Store) {
             }
         }
         Spacer(Modifier.height(12.dp))
+        if (store.txs.isEmpty()) {
+            Text(
+                "مفيش مصاريف لسه. اكتب «دفعت ٥٠ جنيه بنزين» أو قولها لنَبْض.",
+                style = SmallStyle,
+                modifier = Modifier.padding(vertical = 14.dp)
+            )
+        }
         for (t in store.txs) {
             GlassCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Row(
@@ -359,7 +389,11 @@ fun ExpensesTab(store: Store) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(t.note, style = BodyStyle.copy(fontWeight = FontWeight.SemiBold))
+                        Text(
+                            t.note,
+                            style = BodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.semantics { contentDescription = "note:" + t.note }
+                        )
                         Text(t.cat, style = SmallStyle)
                     }
                     Text("-${t.amount} ج.م", style = LabelStyle.copy(color = Cream))
@@ -379,6 +413,7 @@ fun AgendaTab(store: Store) {
         Spacer(Modifier.height(14.dp))
         Text("المهام", style = GoldLabelStyle)
         Spacer(Modifier.height(8.dp))
+        if (store.tasks.isEmpty()) Text("مفيش مهام لسه.", style = SmallStyle, modifier = Modifier.padding(bottom = 8.dp))
         for (t in store.tasks) {
             GlassCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Row(
@@ -407,6 +442,7 @@ fun AgendaTab(store: Store) {
         Spacer(Modifier.height(14.dp))
         Text("التذكيرات الدقيقة", style = AmberLabelStyle)
         Spacer(Modifier.height(8.dp))
+        if (store.rems.isEmpty()) Text("مفيش تذكيرات لسه.", style = SmallStyle, modifier = Modifier.padding(bottom = 8.dp))
         for (r in store.rems) {
             GlassCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Column(Modifier.padding(12.dp)) {

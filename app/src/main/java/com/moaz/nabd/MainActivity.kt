@@ -1,15 +1,25 @@
 package com.moaz.nabd
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,9 +29,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -31,6 +43,12 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Draw behind the status and navigation bars, and pad the content back in, so the
+        // notification bar never sits on top of the header.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         Notify.ensure(this)
         setContent { NabdRoot() }
     }
@@ -66,6 +84,9 @@ class NabdSession(
     )
 
     fun startListening() {
+        // The reply stops before the mic opens: the recogniser and the voice must not share the
+        // audio path, which is what used to cut a sentence in half.
+        speaker.stop()
         result = null
         orbState = OrbState.LISTENING
         status = OrbState.LISTENING.label
@@ -85,12 +106,12 @@ class NabdSession(
     /** A command from the pill or from speech: rules first, then Gemini for anything else. */
     fun handle(text: String) {
         if (text.isBlank()) return
-        listener.stop()
+        listener.destroy()
         orbState = OrbState.THINKING
         status = OrbState.THINKING.label
         scope.launch {
             delay(280)
-            val res = brain.run(text)
+            val res = withContext(Dispatchers.IO) { brain.run(text) }
             if (res.ok) {
                 result = res
                 orbState = OrbState.SUCCESS
@@ -142,6 +163,7 @@ fun NabdRoot() {
     var splashDone by remember { mutableStateOf(false) }
     var replay by remember { mutableIntStateOf(0) }
     var ready by remember { mutableStateOf(false) }
+    var overlayOn by remember { mutableStateOf(OverlayService.isRunning()) }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -150,6 +172,19 @@ fun NabdRoot() {
             timer.tick()
             delay(1000)
         }
+    }
+
+    // Coming back from another app: pick up anything the floating orb wrote while it was away.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                store.reload()
+                overlayOn = OverlayService.isRunning()
+            }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
     }
 
     val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -162,6 +197,14 @@ fun NabdRoot() {
         }
     }
 
+    val overlayPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Settings.canDrawOverlays(ctx)) {
+            OverlayService.start(ctx)
+            overlayOn = true
+        }
+    }
+    val notifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     val onOrbTap: () -> Unit = {
         when {
             session.orbState == OrbState.LISTENING -> session.stopListening()
@@ -170,27 +213,51 @@ fun NabdRoot() {
         }
     }
 
+    val onToggleOverlay: () -> Unit = {
+        if (overlayOn || OverlayService.isRunning()) {
+            OverlayService.stop(ctx)
+            overlayOn = false
+        } else {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) notifyLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            if (!hasMic) permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            if (!Settings.canDrawOverlays(ctx)) {
+                overlayPermLauncher.launch(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
+                )
+            } else {
+                OverlayService.start(ctx)
+                overlayOn = true
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Backdrop()
-        when (session.tab) {
-            0 -> HomeTab(
-                store = store,
-                timer = timer,
-                orbState = session.orbState,
-                status = session.status,
-                result = session.result,
-                onOrbTap = onOrbTap,
-                onCommand = { session.handle(it) },
-                onUndo = { session.undo() },
-                onReplay = {
-                    splashDone = false
-                    replay++
-                }
-            )
-            1 -> ExpensesTab(store)
-            else -> AgendaTab(store)
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            when (session.tab) {
+                0 -> HomeTab(
+                    store = store,
+                    timer = timer,
+                    orbState = session.orbState,
+                    status = session.status,
+                    result = session.result,
+                    overlayOn = overlayOn,
+                    onOrbTap = onOrbTap,
+                    onCommand = { session.handle(it) },
+                    onUndo = { session.undo() },
+                    onReplay = {
+                        splashDone = false
+                        replay++
+                    },
+                    onToggleOverlay = onToggleOverlay
+                )
+                1 -> ExpensesTab(store)
+                else -> AgendaTab(store)
+            }
+            Dock(session.tab) { session.tab = it }
         }
-        Dock(session.tab) { session.tab = it }
         if (!splashDone) {
             SplashOverlay(ready = ready, onFinished = { splashDone = true }, replayKey = replay)
         }

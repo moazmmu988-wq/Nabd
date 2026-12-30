@@ -1,0 +1,450 @@
+package com.moaz.nabd
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.view.GestureDetector
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.min
+
+/**
+ * The orb that lives outside the app: a small animated نَبْض floating over whatever he is doing,
+ * listening for «يا نبض». Once it hears the phrase it takes the command that follows, runs it
+ * through the same rules and the same brain as the app, says the answer, and goes back to waiting.
+ *
+ * It stops only when he stops it: the control in the app, the notification, or a long press.
+ */
+class OverlayService : Service() {
+
+    enum class Phase { WAKE, COMMAND, WORK }
+
+    companion object {
+        @Volatile private var running = false
+        @Volatile private var active: OverlayService? = null
+
+        const val ACTION_STOP = "com.moaz.nabd.OVERLAY_STOP"
+        private const val NOTIF_ID = 79
+        private const val CHANNEL = "nabd_orb"
+
+        fun isRunning(): Boolean = running
+
+        /** Debug builds only: feeds recognised text in, exactly as the recogniser would. */
+        fun inject(text: String): Boolean {
+            val s = active ?: return false
+            s.injectHeard(text)
+            return true
+        }
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, OverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+
+        fun stop(ctx: Context) {
+            ctx.stopService(Intent(ctx, OverlayService::class.java))
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+
+    private lateinit var store: Store
+    private lateinit var timer: TimerController
+    private lateinit var brain: NabdBrain
+    private lateinit var speaker: Speaker
+
+    private var wm: WindowManager? = null
+    private var orb: OrbView? = null
+    private var params: WindowManager.LayoutParams? = null
+
+    private var rec: SpeechRecognizer? = null
+    private var phase = Phase.WAKE
+    private var failures = 0
+    private var stopping = false
+    private var orbState = OrbState.IDLE
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        running = true
+        active = this
+        store = Store(applicationContext)
+        timer = TimerController(applicationContext, store)
+        brain = NabdBrain(applicationContext, store, timer)
+        speaker = Speaker(applicationContext)
+        channel()
+        if (!goForeground()) {
+            running = false
+            stopSelf()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            main.post { stopSelf() }
+            return
+        }
+        showOrb()
+        main.post { listen() }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        stopping = true
+        running = false
+        active = null
+        runCatching { rec?.destroy() }
+        rec = null
+        runCatching { speaker.shutdown() }
+        runCatching { orb?.let { wm?.removeView(it) } }
+        orb = null
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---- the window ---------------------------------------------------------
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun showOrb() {
+        val manager = getSystemService(WindowManager::class.java) ?: return
+        wm = manager
+        val size = dp(124)
+        val lp = WindowManager.LayoutParams(
+            size,
+            size,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = dp(10)
+        // Below the notification bar, which is the space he asked for.
+        lp.y = statusBarHeight() + dp(18)
+        params = lp
+
+        val view = OrbView(this)
+        view.onTap = {
+            if (phase == Phase.WAKE) wakeUp()
+        }
+        view.onLongPress = { stopSelf() }
+        view.onDrag = { dx, dy ->
+            lp.x += dx.toInt()
+            lp.y += dy.toInt()
+            runCatching { manager.updateViewLayout(view, lp) }
+        }
+        view.contentDescription = "overlay-orb:" + orbState.name
+        orb = view
+        runCatching { manager.addView(view, lp) }
+    }
+
+    private fun statusBarHeight(): Int {
+        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(28)
+    }
+
+    private fun setOrb(state: OrbState) {
+        orbState = state
+        orb?.setState(state)
+        orb?.contentDescription = "overlay-orb:" + state.name
+    }
+
+    // ---- listening ----------------------------------------------------------
+
+    private fun listen() {
+        if (stopping) return
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            setOrb(OrbState.ERROR)
+            notify("التعرف على الكلام مش متاح على الجهاز")
+            return
+        }
+        val r = rec ?: SpeechRecognizer.createSpeechRecognizer(this).also { rec = it }
+        val wantWake = phase == Phase.WAKE
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) { failures = 0 }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(e: Int, p: Bundle?) {}
+
+            override fun onPartialResults(p: Bundle?) {
+                val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (wantWake && WakeWord.matches(t)) {
+                    val cmd = WakeWord.command(t)
+                    if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
+                }
+            }
+
+            override fun onResults(p: Bundle?) {
+                val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (wantWake) {
+                    if (WakeWord.matches(t)) {
+                        val cmd = WakeWord.command(t)
+                        if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
+                    } else {
+                        restart(280)
+                    }
+                } else if (t.isBlank()) {
+                    backToWaiting(900)
+                } else {
+                    runCommand(t)
+                }
+            }
+
+            override fun onError(error: Int) {
+                if (stopping) return
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                        restart(if (wantWake) 260 else 900)
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                        setOrb(OrbState.ERROR)
+                        notify("محتاج إذن الميكروفون للدايرة")
+                    }
+                    else -> {
+                        failures++
+                        restart(if (failures > 6) 8000 else 500L * failures)
+                    }
+                }
+            }
+        })
+        runCatching { r.startListening(Listener.intent(this)) }
+    }
+
+    private fun restart(afterMs: Long) {
+        if (stopping) return
+        main.postDelayed({ listen() }, afterMs)
+    }
+
+    private fun wakeUp() {
+        phase = Phase.COMMAND
+        setOrb(OrbState.LISTENING)
+        notify("سامعك… قول أمرك")
+        restart(0)
+    }
+
+    private fun backToWaiting(afterMs: Long) {
+        phase = Phase.WAKE
+        setOrb(OrbState.IDLE)
+        notify("قول «يا نبض» أو دوس على الدائرة")
+        restart(afterMs)
+    }
+
+    private fun runCommand(text: String) {
+        phase = Phase.WORK
+        setOrb(OrbState.THINKING)
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { brain.run(text) }
+            var spoken = res.detail
+            if (res.ok) {
+                setOrb(OrbState.SUCCESS)
+                notify(res.title + ": " + res.detail)
+            } else {
+                val reply = withContext(Dispatchers.IO) { ask(text) }
+                if (!reply.isNullOrBlank()) {
+                    spoken = reply
+                    setOrb(OrbState.SUCCESS)
+                    notify(reply)
+                } else {
+                    spoken = "مش فاهم الأمر ده يا معاذ"
+                    setOrb(OrbState.ERROR)
+                    notify(spoken)
+                }
+            }
+            speaker.speak(spoken) {
+                main.postDelayed({ backToWaiting(0) }, 450)
+            }
+        }
+    }
+
+    private fun ask(text: String): String? {
+        val key = BuildConfig.GEMINI_API_KEY
+        if (key.isBlank()) return null
+        return runCatching {
+            val model = ModelChoice.resolve(applicationContext, key)
+            Gemini.reply(key, model, null, text)
+        }.getOrNull()
+    }
+
+    /** Debug builds inject recognised text here, so the emulator can prove the path end to end. */
+    fun injectHeard(text: String) {
+        if (WakeWord.matches(text)) {
+            val cmd = WakeWord.command(text)
+            if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
+        } else {
+            runCommand(text)
+        }
+    }
+
+    // ---- notification -------------------------------------------------------
+
+    private fun channel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "دايرة نَبْض العائمة", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "الدائرة اللي بتشتغل برة التطبيق"
+                    setShowBadge(false)
+                }
+            )
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val stop = PendingIntent.getBroadcast(
+            this, 1, Intent(this, OverlayStopReceiver::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
+        @Suppress("DEPRECATION")
+        val action = Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "إيقاف", stop).build()
+        return b.setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("نَبْض شغال برة التطبيق")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(action)
+            .build()
+    }
+
+    private fun goForeground(): Boolean {
+        val n = buildNotification("قول «يا نبض» أو دوس على الدائرة")
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun notify(text: String) {
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, buildNotification(text))
+        }
+    }
+}
+
+/** The notification's own off switch. */
+class OverlayStopReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        OverlayService.stop(ctx)
+    }
+}
+
+/**
+ * The floating orb itself: the same drawing code as the one in the app, on a plain view so it
+ * can sit in a window of its own above other apps.
+ */
+class OrbView(ctx: Context) : View(ctx) {
+
+    var onTap: (() -> Unit)? = null
+    var onLongPress: (() -> Unit)? = null
+    var onDrag: ((Float, Float) -> Unit)? = null
+
+    private var state = OrbState.IDLE
+    private val motion = OrbMotion()
+    private val drawScope = CanvasDrawScope()
+    private var last = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
+
+    private val gestures = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean = true
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (!moved) onTap?.invoke()
+            return true
+        }
+        override fun onLongPress(e: MotionEvent) {
+            onLongPress?.invoke()
+        }
+    })
+
+    fun setState(s: OrbState) {
+        if (s != state) {
+            state = s
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val now = System.nanoTime()
+        val dt = if (last == 0L) 16f else ((now - last) / 1_000_000f).coerceIn(0f, 200f)
+        last = now
+        motion.step(dt, state)
+        val frame = motion.frame(state)
+        val w = width.toFloat()
+        val h = height.toFloat()
+        drawScope.draw(Density(1f), LayoutDirection.Rtl, ComposeCanvas(canvas), Size(w, h)) {
+            drawOrb(frame, Offset(w / 2f, h / 2f), min(w, h) * (160f / 536f))
+        }
+        postInvalidateOnAnimation()
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        gestures.onTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.rawX
+                downY = e.rawY
+                moved = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - downX
+                val dy = e.rawY - downY
+                if (kotlin.math.abs(dx) > 6f || kotlin.math.abs(dy) > 6f) moved = true
+                onDrag?.invoke(dx, dy)
+                downX = e.rawX
+                downY = e.rawY
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> moved = moved
+        }
+        return true
+    }
+}

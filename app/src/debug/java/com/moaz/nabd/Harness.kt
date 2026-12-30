@@ -4,7 +4,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +60,7 @@ private fun HarnessScreen(mode: String, state: OrbState, tab: String, freeze: Lo
     val brain = remember { NabdBrain(ctx, store, timer) }
     Box(Modifier.fillMaxSize()) {
         Backdrop()
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         when {
             mode == "screen" && tab == "expenses" -> ExpensesTab(store)
             mode == "screen" && tab == "agenda" -> AgendaTab(store)
@@ -78,5 +82,6 @@ private fun HarnessScreen(mode: String, state: OrbState, tab: String, freeze: Lo
             )
         }
         Dock(if (tab == "expenses") 1 else if (tab == "agenda") 2 else 0) {}
+        }
     }
 }

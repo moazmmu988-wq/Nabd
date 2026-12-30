@@ -64,6 +64,10 @@ class OrbMotion {
     var shock = 1f
     var pressed = false
 
+    /** Real elapsed time since the motion started, for the pulse and the travelling arc. */
+    var clock = 0f
+    var beat = 0f
+
     fun tap() {
         shock = 0f
     }
@@ -72,28 +76,47 @@ class OrbMotion {
         val steps = (dtMs / FRAME_MS).roundToInt().coerceIn(1, 12)
         repeat(steps) {
             phase += 0.032f
+            clock += FRAME_MS
             bezel += if (state == OrbState.THINKING) 2.6f else 0.45f
             if (shock < 1f) shock = min(1f, shock + 0.025f)
+            beat = heart(clock)
             val target = when (state) {
-                OrbState.LISTENING -> 0.45f + 0.35f * abs(sin(phase * 2.1f))
+                // A pulse, not a wobble: the lub-dub of a resting heart drives the whole orb.
+                OrbState.LISTENING -> beat
                 OrbState.SPEAKING -> 0.35f + 0.25f * sin(phase * 3f)
                 else -> 0f
             }
-            rms += (target - rms) * 0.14f
+            rms += (target - rms) * (if (state == OrbState.LISTENING) 0.55f else 0.14f)
         }
     }
 
     fun frame(state: OrbState): OrbFrame {
         val s = when {
             pressed -> 0.91f
-            state == OrbState.LISTENING -> 1.04f + rms * 0.06f
+            state == OrbState.LISTENING -> 1.0f + beat * 0.095f
             else -> 1f
         }
-        return OrbFrame(state, phase, bezel, rms, shock, s)
+        return OrbFrame(state, phase, bezel, rms, shock, s, clock, beat)
     }
 
     companion object {
         const val FRAME_MS = 16.667f
+
+        /** One beat every 1.1s: a strong lub, a softer dub a third of a second later. */
+        const val BEAT_MS = 1100f
+
+        private fun bump(x: Float, centre: Float, width: Float): Float {
+            val d = (x - centre) / width
+            return kotlin.math.exp(-0.5f * d * d)
+        }
+
+        /** The heartbeat envelope at [tMs], 0..1, periodic and identical every cycle. */
+        fun heart(tMs: Float): Float {
+            val p = tMs % BEAT_MS
+            val lub = bump(p, 0f, 95f)
+            val dub = 0.62f * bump(p, 330f, 120f)
+            return (lub + dub).coerceIn(0f, 1f)
+        }
 
         /** Deterministic snapshot: the state of the motion exactly [tMs] after it started. */
         fun at(state: OrbState, tMs: Long, pressed: Boolean = false): OrbFrame {
@@ -116,7 +139,9 @@ data class OrbFrame(
     val bezel: Float,
     val rms: Float,
     val shock: Float,
-    val scale: Float
+    val scale: Float,
+    val clock: Float = 0f,
+    val beat: Float = 0f
 )
 
 /** r in the preview is 160 on a 536px canvas; every width below is in those units. */
@@ -267,10 +292,20 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
             )
         }
 
-        // Studio specular highlight
+        // Heartbeat ring: one ring leaves the bezel on every beat while it listens
+        if (f.state == OrbState.LISTENING && f.beat > 0.02f) {
+            drawCircle(
+                color = accent.copy(alpha = 0.34f * f.beat),
+                radius = r * (1.04f + (1f - f.beat) * 0.16f),
+                center = c,
+                style = Stroke(width = 2.6f * u)
+            )
+        }
+
+        // Studio specular highlight: it travels round the bezel always, and faster while it listens
         drawArc(
             color = Color.White.copy(alpha = 0.36f),
-            startAngle = 200f,
+            startAngle = 200f + f.clock * (if (f.state == OrbState.LISTENING) 0.10f else 0.028f),
             sweepAngle = 60f,
             useCenter = false,
             topLeft = Offset(c.x - r * 0.82f, c.y - r * 0.82f),

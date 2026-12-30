@@ -1,0 +1,101 @@
+package com.moaz.nabd
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * The orb outside the app: it has to keep running over the launcher and over another app,
+ * open when «يا نبض» arrives, and land the command that follows in the real data.
+ */
+@RunWith(AndroidJUnit4::class)
+class OverlayTest {
+
+    private val dev: UiDevice
+        get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+
+    private fun files(): File = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
+
+    private fun shot(name: String) {
+        dev.takeScreenshot(File(files(), name))
+    }
+
+    private fun startApp() {
+        dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
+        assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 20_000))
+        dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
+        assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 25_000))
+        Thread.sleep(600)
+    }
+
+    @Test
+    fun theOrbRunsOverOtherAppsAndAnswersTheWakeWord() {
+        startApp()
+
+        val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8000)
+        assertNotNull("the outside-the-app control is missing", toggle)
+        toggle.click()
+        assertNotNull(
+            "the floating orb never appeared",
+            dev.wait(Until.findObject(By.descStartsWith("overlay-orb:")), 15_000)
+        )
+        Thread.sleep(1200)
+        shot("overlay_on.png")
+
+        // Over the launcher.
+        dev.pressHome()
+        Thread.sleep(1800)
+        shot("overlay_over_launcher.png")
+        assertNotNull("the orb is gone once the app left the screen", dev.findObject(By.descStartsWith("overlay-orb:")))
+
+        // Over another app entirely.
+        dev.executeShellCommand("am start -a android.settings.SETTINGS")
+        Thread.sleep(2500)
+        shot("overlay_over_settings.png")
+        assertNotNull(
+            "the orb is not drawn over another app",
+            dev.wait(Until.findObject(By.descStartsWith("overlay-orb:")), 8000)
+        )
+
+        // «يا نبض» arrives: it opens.
+        dev.executeShellCommand("am broadcast -p com.moaz.nabd -a com.moaz.nabd.DEBUG_HEARD --es text 'يا نبض'")
+        assertNotNull(
+            "the wake word did not open the orb",
+            dev.wait(Until.findObject(By.desc("overlay-orb:LISTENING")), 8000)
+        )
+        Thread.sleep(600)
+        shot("overlay_listening.png")
+
+        // The command that follows, over the other app.
+        dev.executeShellCommand("am broadcast -p com.moaz.nabd -a com.moaz.nabd.DEBUG_HEARD --es text 'دفعت 40 جنيه مياه'")
+        Thread.sleep(5000)
+        shot("overlay_command_done.png")
+
+        // And it really landed: the app shows it.
+        startApp()
+        dev.findObject(By.desc("dock:المصاريف")).click()
+        Thread.sleep(900)
+        shot("overlay_expense_saved.png")
+        assertNotNull(
+            "the expense from the floating orb is not in the app",
+            dev.wait(Until.findObject(By.desc("note:مياه")), 8000)
+        )
+
+        // Off again, from the app.
+        dev.findObject(By.desc("dock:نَبْض")).click()
+        Thread.sleep(500)
+        dev.findObject(By.desc("overlay-toggle"))?.click()
+        Thread.sleep(1200)
+        assertNotNull(
+            "the orb is still there after switching it off",
+            dev.wait(Until.gone(By.descStartsWith("overlay-orb:")), 8000)
+        )
+        shot("overlay_off.png")
+    }
+}
