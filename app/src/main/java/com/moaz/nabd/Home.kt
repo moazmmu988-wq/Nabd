@@ -141,7 +141,9 @@ class NabdController(private val ctx: Context, private val scope: CoroutineScope
         status = "بفكر…"
         scope.launch {
             try {
-                val model = ModelChoice.resolve(ctx, BuildConfig.GEMINI_API_KEY)
+                val model = withContext(Dispatchers.IO) {
+                    ModelChoice.resolve(ctx, BuildConfig.GEMINI_API_KEY)
+                }
                 val text = withContext(Dispatchers.IO) {
                     Gemini.reply(BuildConfig.GEMINI_API_KEY, model, wav)
                 }
