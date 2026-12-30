@@ -297,6 +297,15 @@ def main():
     burst("06-cursor-and-tap", 16.0, every=0.3)
     shot("06b-after-tap")
 
+    # ---- 5c. two commands back to back, no wait between them -------------
+    # He talks in bursts. A second sentence that arrives while the first is still being
+    # answered used to be dropped in silence, so both are sent and the log is checked for both.
+    wait_idle()
+    broadcast("البطارية كام")
+    broadcast("الصوت كام")
+    time.sleep(10.0)
+    shot("07b-back-to-back")
+
     # ---- 6. back inside the app: the history strip and the log -----------
     shell("am", "start", "-W", "-n", "com.moaz.nabd/.MainActivity")
     time.sleep(4.0)
