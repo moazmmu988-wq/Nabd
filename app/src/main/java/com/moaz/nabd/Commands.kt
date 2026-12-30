@@ -119,7 +119,7 @@ class TimerController(private val ctx: Context, private val store: Store) {
         running = true
         endAt = System.currentTimeMillis() + secs * 1000L
         persist()
-        TimerService.start(ctx)
+        runCatching { TimerService.start(ctx) }
     }
 
     fun tick() {
@@ -128,7 +128,7 @@ class TimerController(private val ctx: Context, private val store: Store) {
         if (remaining == 0) {
             running = false
             store.saveTimer(null)
-            TimerService.stop(ctx)
+            runCatching { TimerService.stop(ctx) }
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm?.notify(77, Notify.build(ctx, "نَبْض", "$label خلص"))
         }
@@ -143,7 +143,7 @@ class TimerController(private val ctx: Context, private val store: Store) {
             endAt = System.currentTimeMillis() + remaining * 1000L
         }
         persist()
-        TimerService.start(ctx)
+        runCatching { TimerService.start(ctx) }
     }
 
     fun cancel() {
@@ -151,7 +151,7 @@ class TimerController(private val ctx: Context, private val store: Store) {
         paused = false
         remaining = 0
         store.saveTimer(null)
-        TimerService.stop(ctx)
+        runCatching { TimerService.stop(ctx) }
     }
 
     private fun persist() {

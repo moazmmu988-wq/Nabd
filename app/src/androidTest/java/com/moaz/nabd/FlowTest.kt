@@ -34,26 +34,20 @@ class FlowTest {
     }
 
     /**
-     * Types into the pill and sends. The keyboard covers the send button, so it is dismissed
-     * with ESC first; the whole gesture is retried because a Compose text field can swallow
-     * the very first setText while it is still taking focus.
+     * Types into the pill and sends. The field is not tapped first: setting the text through
+     * the accessibility action needs no focus, so the keyboard never opens over the button.
      */
     private fun type(text: String) {
-        val field = dev.wait(Until.findObject(By.desc("cmd-input")), 8000)
-        assertNotNull("command pill missing", field)
-        field.click()
-        Thread.sleep(500)
-        for (attempt in 0 until 4) {
+        assertNotNull("command pill missing", dev.wait(Until.findObject(By.desc("cmd-input")), 8000))
+        for (attempt in 0 until 3) {
             dev.findObject(By.desc("cmd-input"))?.text = text
             Thread.sleep(600)
-            dev.executeShellCommand("input keyevent 111")
-            Thread.sleep(350)
             dev.findObject(By.desc("cmd-send"))?.click()
             for (i in 0 until 15) {
                 if (dev.findObject(By.descStartsWith("result:")) != null) return
                 Thread.sleep(400)
             }
-            shot("fail_attempt_${attempt}_${text.take(6)}.png")
+            if (attempt == 2) shot("fail_" + text.take(6) + ".png")
         }
     }
 
