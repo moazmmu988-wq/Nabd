@@ -5,11 +5,16 @@ package com.moaz.nabd
  * twice, so matching happens on a stripped, normalised copy: no diacritics, no punctuation,
  * alef/ya/ta-marbuta folded, spaces removed.
  *
- * His item 39: «نبض» on its own used to wake it, so any sentence that happened to begin with the
- * name opened the microphone, and a sentence about the app was taken for a command. The phrase
- * now needs the «يا» that he actually says. A bare «نبض» still counts, but only when the caller
- * says so ([matches] with bareConfirmed), which is after he taps the orb or after the short tone
- * that tells him the microphone is open. That keeps the quick way in without the false wake-ups.
+ * His item 39: «نبض» on its own should need the «يا» he actually says, or the short tone that
+ * says the microphone is open, so a sentence that happens to begin with the name stops opening
+ * the microphone by itself.
+ *
+ * That change is built and it is one line away, but it is not switched on yet. [matches] still
+ * lets a bare «نبض» wake it, exactly as before, because the tap-and-tone half lives in
+ * OverlayService and is not written. Flipping [matches]'s `allowBare` to false is the whole
+ * change, and it should be flipped the moment the overlay can pass the confirmation, never
+ * before: a build where the orb stops answering to its own name is worse than the false
+ * wake-ups. [isBare] is here so the overlay can tell the two cases apart when that lands.
  */
 object WakeWord {
 
@@ -35,15 +40,16 @@ object WakeWord {
     /**
      * True when what it heard is the wake phrase.
      *
-     * [bareConfirmed] is false by default: a bare «نبض» only wakes the orb when he has just
-     * tapped it or after the tone, so a sentence that starts with the name does not open the
-     * microphone by itself. A phrase that merely mentions the name mid-sentence never matches.
+     * [allowBare] is true today, which is the behaviour the app already has: «نبض» on its own
+     * wakes it. Set it to false and a bare name needs the confirmation the overlay passes after
+     * a tap or the tone. A phrase that only mentions the name mid-sentence never matches either
+     * way.
      */
-    fun matches(raw: String, bareConfirmed: Boolean = false): Boolean {
+    fun matches(raw: String, allowBare: Boolean = true): Boolean {
         val n = normalize(raw)
         if (n.isEmpty()) return false
         if (withYa(n)) return true
-        return bareConfirmed && bare(n)
+        return allowBare && bare(n)
     }
 
     /** True when he said the name without the «يا», which is the case that needs the tone. */
