@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -18,10 +19,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.roundToInt
+import kotlin.math.pow
 import kotlin.math.sin
 
 /** The six states the preview exposes. */
@@ -53,72 +53,121 @@ enum class OrbState(val label: String) {
 }
 
 /**
- * The preview's orb, frame for frame: phase, bezel, rms and shock advance exactly as the
- * preview's requestAnimationFrame loop does, at a fixed 60 Hz step, so a pinned instant
- * renders the same in the app and in the tests.
+ * The approved animation, ported from the preview's own code (app.js / styles.css) and not
+ * from a description of it: every number below is the number the preview uses.
+ */
+private enum class Beat { CALM, HEART, BREATH, VOICE, NONE }
+
+private class Mode(
+    val arcSpeed: Float,
+    val arcOp: Float,
+    val beat: Beat,
+    val glow: Float,
+    val rib: Float,
+    val ribdur: Float,
+    val tint: Color?,
+    val shake: Boolean = false
+)
+
+private fun modeOf(s: OrbState): Mode = when (s) {
+    OrbState.IDLE -> Mode(45f, 0.55f, Beat.CALM, 0.16f, 0.42f, 40f, null)
+    OrbState.LISTENING -> Mode(138f, 0.95f, Beat.HEART, 0.50f, 0.75f, 18f, null)
+    OrbState.THINKING -> Mode(300f, 1.00f, Beat.BREATH, 0.30f, 0.60f, 9f, null)
+    OrbState.SPEAKING -> Mode(106f, 0.90f, Beat.VOICE, 0.45f, 0.85f, 12f, null)
+    OrbState.SUCCESS -> Mode(0f, 0.90f, Beat.NONE, 0.80f, 0.55f, 30f, Color(0x33, 0x8C, 0xD6, 0x96))
+    OrbState.ERROR -> Mode(14f, 0.85f, Beat.NONE, 0.70f, 0.35f, 46f, Color(0x38, 0xE8, 0x70, 0x50), shake = true)
+}
+
+/**
+ * The motion, frame for frame: the phase, the beat, the travelling gold arc and the two ribbon
+ * groups all advance exactly as the preview's requestAnimationFrame loop does.
  */
 class OrbMotion {
-    var phase = 0f
-    var bezel = 0f
-    var rms = 0f
-    var shock = 1f
     var pressed = false
 
-    /** Real elapsed time since the motion started, for the pulse and the travelling arc. */
+    /** Milliseconds since the motion started, the same clock the preview reads. */
     var clock = 0f
-    var beat = 0f
+        private set
 
-    fun tap() {
-        shock = 0f
+    var arcAngle = 0f
+        private set
+
+    private var state = OrbState.IDLE
+
+    fun tap() { /* the tap itself is drawn by the cursor in the preview */ }
+
+    fun step(dtMs: Float, s: OrbState) {
+        state = s
+        clock += dtMs
+        val m = modeOf(s)
+        arcAngle = (arcAngle + m.arcSpeed * dtMs / 1000f) % 360f
     }
 
-    fun step(dtMs: Float, state: OrbState) {
-        val steps = (dtMs / FRAME_MS).roundToInt().coerceIn(1, 12)
-        repeat(steps) {
-            phase += 0.032f
-            clock += FRAME_MS
-            bezel += if (state == OrbState.THINKING) 2.6f else 0.45f
-            if (shock < 1f) shock = min(1f, shock + 0.025f)
-            beat = heart(clock)
-            val target = when (state) {
-                // A pulse, not a wobble: the lub-dub of a resting heart drives the whole orb.
-                OrbState.LISTENING -> beat
-                OrbState.SPEAKING -> 0.35f + 0.25f * sin(phase * 3f)
-                else -> 0f
-            }
-            rms += (target - rms) * (if (state == OrbState.LISTENING) 0.55f else 0.14f)
+    fun frame(s: OrbState = state): OrbFrame {
+        val m = modeOf(s)
+        val b = beat(clock, m.beat)
+        val amp = when (m.beat) {
+            Beat.HEART -> 0.052f * b
+            Beat.CALM -> 0.016f * b
+            Beat.BREATH -> 0.024f * b
+            Beat.VOICE -> 0.030f * b
+            Beat.NONE -> 0f
         }
-    }
-
-    fun frame(state: OrbState): OrbFrame {
-        val s = when {
-            pressed -> 0.91f
-            state == OrbState.LISTENING -> 1.0f + beat * 0.095f
-            else -> 1f
+        val glowAdd = when (m.beat) {
+            Beat.HEART -> 0.38f * b
+            Beat.VOICE -> 0.22f * b
+            else -> 0.05f * b
         }
-        return OrbFrame(state, phase, bezel, rms, shock, s, clock, beat)
+        val extra = if (m.shake) sin(clock / 55f) * 3.2f else 0f
+        val ribA = (clock / (m.ribdur * 1000f) * 360f) % 360f
+        val ribB = -(clock / (m.ribdur * 1000f * 1.55f) * 360f) % 360f
+        return OrbFrame(
+            state = s,
+            beat = b,
+            scale = if (pressed) 0.92f else 1f + amp,
+            glow = min(1f, m.glow + glowAdd),
+            arcAngle = arcAngle + extra,
+            arcOp = m.arcOp,
+            rib = m.rib,
+            ribA = ribA,
+            ribB = ribB,
+            tint = m.tint,
+            clock = clock
+        )
     }
 
     companion object {
-        const val FRAME_MS = 16.667f
-
-        /** One beat every 1.1s: a strong lub, a softer dub a third of a second later. */
         const val BEAT_MS = 1100f
 
-        private fun bump(x: Float, centre: Float, width: Float): Float {
-            val d = (x - centre) / width
-            return kotlin.math.exp(-0.5f * d * d)
+        private fun easeOutQuad(t: Float) = 1f - (1f - t) * (1f - t)
+
+        /** One strike of the heart: attack over [atk], decay over [dec], from [start]. */
+        private fun pulse(p: Float, start: Float, atk: Float, dec: Float, amp: Float): Float {
+            val x = p - start
+            if (x < 0f) return 0f
+            if (x < atk) return amp * easeOutQuad(x / atk)
+            val y = (x - atk) / dec
+            if (y >= 1f) return 0f
+            return amp * (1f - y).pow(2.2f)
         }
 
-        /** The heartbeat envelope at [tMs], 0..1, periodic and identical every cycle. */
-        fun heart(tMs: Float): Float {
-            val p = tMs % BEAT_MS
-            val lub = bump(p, 0f, 95f)
-            val dub = 0.62f * bump(p, 330f, 120f)
-            return (lub + dub).coerceIn(0f, 1f)
+        /** The beat envelope the preview draws, at [ms] since the motion started. */
+        fun beat(ms: Float, kind: Beat): Float = when (kind) {
+            Beat.CALM -> 0.5f - 0.5f * cos(((ms % 2600f) / 2600f) * 2f * PI.toFloat())
+            Beat.BREATH -> 0.5f - 0.5f * cos(((ms % 2400f) / 2400f) * 2f * PI.toFloat())
+            Beat.VOICE -> {
+                val s = sin(ms / 137f) * 0.42f + sin(ms / 61f + 1.7f) * 0.3f +
+                    sin(ms / 233f + 0.6f) * 0.22f + sin(ms / 33f) * 0.08f
+                (0.55f + s).coerceIn(0f, 1f)
+            }
+            Beat.HEART -> {
+                val p = ms % BEAT_MS
+                min(1.15f, pulse(p, 0f, 88f, 300f, 1f) + pulse(p, 232f, 66f, 205f, 0.44f))
+            }
+            Beat.NONE -> 0f
         }
 
-        /** Deterministic snapshot: the state of the motion exactly [tMs] after it started. */
+        /** Deterministic snapshot: the orb exactly [tMs] after it started, for the tests. */
         fun at(state: OrbState, tMs: Long, pressed: Boolean = false): OrbFrame {
             val m = OrbMotion()
             m.pressed = pressed
@@ -135,192 +184,361 @@ class OrbMotion {
 
 data class OrbFrame(
     val state: OrbState,
-    val phase: Float,
-    val bezel: Float,
-    val rms: Float,
-    val shock: Float,
+    val beat: Float,
     val scale: Float,
-    val clock: Float = 0f,
-    val beat: Float = 0f
+    val glow: Float,
+    val arcAngle: Float,
+    val arcOp: Float,
+    val rib: Float,
+    val ribA: Float,
+    val ribB: Float,
+    val tint: Color?,
+    val clock: Float
 )
 
-/** r in the preview is 160 on a 536px canvas; every width below is in those units. */
-private const val PREVIEW_R = 160f
+/** The preview draws the orb in a 70px box; every length below is in those pixels. */
+private const val PREVIEW_R = 35f
+
+private val SPHERE_STOPS = listOf(
+    0f to Color(0xFF12161D),
+    0.52f to Color(0xFF080A0F),
+    1f to Color(0xFF020306)
+)
 
 fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
-    val u = r / PREVIEW_R
-    val accent = f.state.accent
+    val k = r / PREVIEW_R
     scale(f.scale, pivot = c) {
-        // Ambient glow
-        val glowR = r * (1.7f + f.rms * 0.4f)
+        // Halo: inset -46%, radial to 64%, blurred
+        val halo = r * 1.92f
         drawCircle(
             brush = Brush.radialGradient(
-                0f to accent.copy(alpha = if (f.state == OrbState.LISTENING) 0x55 / 255f else 0x2A / 255f),
-                0.55f to accent.copy(alpha = 0x12 / 255f),
+                0f to Color(0xFF, 0xDE, 0x9E).copy(alpha = 0.8f * f.glow),
+                0.34f to Color(0xFF, 0xC9, 0x6E).copy(alpha = 0.26f * f.glow),
+                0.64f to Color.Transparent,
                 1f to Color.Transparent,
                 center = c,
-                radius = glowR
+                radius = halo
             ),
-            radius = glowR,
+            radius = halo,
             center = c
         )
 
-        // Tap shockwave
-        if (f.shock < 0.99f) {
-            drawCircle(
-                color = accent.copy(alpha = 0.65f * (1f - f.shock)),
-                radius = r * (1.02f + f.shock * 0.58f),
-                center = c,
-                style = Stroke(width = 5f * u * (1f - f.shock * 0.6f))
-            )
-            if (f.shock > 0.18f) {
-                val s2 = (f.shock - 0.18f) / 0.82f
-                drawCircle(
-                    color = accent.copy(alpha = 0.35f * (1f - s2)),
-                    radius = r * (1.02f + s2 * 0.46f),
-                    center = c,
-                    style = Stroke(width = 2.5f * u)
-                )
-            }
-        }
-
-        // Acoustic rings while it listens or speaks
-        if (f.state == OrbState.LISTENING || f.state == OrbState.SPEAKING) {
-            for (i in 0 until 2) {
-                val rp = ((f.phase * 0.22f + i * 0.5f) % 1f)
-                drawCircle(
-                    color = accent.copy(alpha = 0.32f * (1f - rp)),
-                    radius = r * (1.06f + rp * (0.42f + f.rms * 0.2f)),
-                    center = c,
-                    style = Stroke(width = 2.2f * u)
-                )
-            }
-        }
-
-        // Horology tick ring
-        drawCircle(
-            color = Gold.copy(alpha = 0.16f),
-            radius = r * 1.18f,
-            center = c,
-            style = Stroke(width = 1.5f * u)
+        // The shadow it floats on
+        drawOval(
+            brush = Brush.radialGradient(
+                0f to Color.Black.copy(alpha = 0.62f),
+                0.45f to Color.Black.copy(alpha = 0.28f),
+                0.72f to Color.Transparent,
+                center = Offset(c.x, c.y + r * 1.03f),
+                radius = r * 0.88f
+            ),
+            topLeft = Offset(c.x - r * 0.88f, c.y + r * 0.83f),
+            size = Size(r * 1.76f, r * 0.4f)
         )
-        for (t in 0 until 24) {
-            val a = (t * 15f + f.bezel * 0.2f) * PI.toFloat() / 180f
-            val major = t % 6 == 0
-            val inner = r * (if (major) 1.11f else 1.145f)
-            val outer = r * 1.19f
-            drawLine(
-                color = accent.copy(alpha = if (major) 0.45f else 0.18f),
-                start = Offset(c.x + cos(a) * inner, c.y + sin(a) * inner),
-                end = Offset(c.x + cos(a) * outer, c.y + sin(a) * outer),
-                strokeWidth = (if (major) 2.5f else 1.4f) * u,
-                cap = StrokeCap.Round
-            )
-        }
 
-        // Dark obsidian glass core
+        // Obsidian glass
         drawCircle(
             brush = Brush.radialGradient(
-                0f to Color(0xFF2B251D),
-                0.45f to Color(0xFF15151C),
-                0.85f to Color(0xFF0A0B0E),
-                1f to Color(0xFF050608),
-                center = Offset(c.x - r * 0.28f, c.y - r * 0.32f),
-                radius = r * 1.25f
+                SPHERE_STOPS,
+                center = Offset(c.x, c.y - r * 0.12f),
+                radius = r * 1.41f
             ),
             radius = r,
             center = c
         )
 
-        // Molten gold acoustic ribbons
-        val amp = when (f.state) {
-            OrbState.LISTENING -> 0.16f + f.rms * 0.34f
-            OrbState.SPEAKING -> 0.24f
-            OrbState.THINKING -> 0.12f
-            else -> 0.06f
-        }
-        val rw = r * 1.48f
-        val ribbons = arrayOf(
-            floatArrayOf(1f, 0.9f, 4.5f),
-            floatArrayOf(1.35f, 0.48f, 2.8f),
-            floatArrayOf(0.75f, 0.28f, 2f)
+        // Gold ribbons inside the glass, two groups turning against each other
+        drawRibbons(f, c, r, k, f.ribA, first = true)
+        drawRibbons(f, c, r, k, f.ribB, first = false)
+
+        // Bottom warmth and the inner shadow of the glass
+        drawOval(
+            brush = Brush.radialGradient(
+                0f to Color(0xE8, 0xC9, 0x8A).copy(alpha = 0.20f),
+                0.62f to Color(0xB8, 0x89, 0x4A).copy(alpha = 0f),
+                1f to Color.Transparent,
+                center = Offset(c.x + r * 0.48f, c.y + r * 0.8f),
+                radius = r * 0.9f
+            ),
+            topLeft = Offset(c.x - r * 0.5f, c.y + r * 0.1f),
+            size = Size(r * 1.96f, r * 1.0f)
         )
-        for (idx in ribbons.indices) {
-            val freq = ribbons[idx][0]
-            val alpha = ribbons[idx][1]
-            val lw = ribbons[idx][2]
-            val path = Path()
-            val segments = 52
-            for (i in 0..segments) {
-                val uu = i / segments.toFloat()
-                val x = c.x - rw / 2f + uu * rw
-                val env = sin(uu * PI.toFloat())
-                val y = c.y + (sin(uu * 3.8f * freq * PI.toFloat() + f.phase * (1.2f + idx * 0.35f)) +
-                    cos(uu * 2.1f * PI.toFloat() - f.phase) * 0.35f) * r * amp * env
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(
-                path = path,
-                brush = Brush.linearGradient(
+        drawCircle(
+            brush = Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.62f to Color.Transparent,
+                1f to Color.Black.copy(alpha = 0.9f),
+                startY = c.y - r,
+                endY = c.y + r
+            ),
+            radius = r,
+            center = c
+        )
+
+        // A success or an error tints the whole glass
+        f.tint?.let { t ->
+            drawCircle(
+                brush = Brush.radialGradient(
                     0f to Color.Transparent,
-                    0.3f to accent,
-                    0.5f to GoldLight,
-                    0.7f to accent,
-                    1f to Color.Transparent,
-                    start = Offset(c.x - rw / 2f, c.y),
-                    end = Offset(c.x + rw / 2f, c.y)
+                    0.55f to Color.Transparent,
+                    1f to t,
+                    center = c,
+                    radius = r
                 ),
-                alpha = alpha,
-                style = Stroke(width = lw * u, cap = StrokeCap.Round)
+                radius = r,
+                center = c
             )
         }
 
-        // Rotating brushed gold bezel
-        rotate(f.bezel, pivot = c) {
+        // The specular highlight, fixed to the upper left of the glass
+        drawOval(
+            brush = Brush.radialGradient(
+                0f to Color.White.copy(alpha = 0.34f),
+                0.34f to Color.White.copy(alpha = 0.08f),
+                0.62f to Color.Transparent,
+                1f to Color.Transparent,
+                center = Offset(c.x - r * 0.38f, c.y - r * 0.66f),
+                radius = r * 0.92f
+            ),
+            topLeft = Offset(c.x - r * 0.92f, c.y - r * 1.06f),
+            size = Size(r * 1.84f, r * 1.28f)
+        )
+
+        // 36 ticks round the rim, every third one longer
+        for (i in 0 until 36) {
+            val a = (i * 10f - 90f) * PI.toFloat() / 180f
+            val major = i % 3 == 0
+            val r1 = r * ((if (major) 40.5f else 42.5f) / 50f)
+            val r2 = r * (46.5f / 50f)
+            drawLine(
+                color = if (major) Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.85f * 0.55f)
+                else Color(0xE8, 0xC9, 0x8A).copy(alpha = 0.5f * 0.55f),
+                start = Offset(c.x + cos(a) * r1, c.y + sin(a) * r1),
+                end = Offset(c.x + cos(a) * r2, c.y + sin(a) * r2),
+                strokeWidth = (if (major) 1.1f else 0.8f) * k,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // The gold arc: a 110 degree comet that never stops, faster in every busier state
+        drawArcComet(f, c, r, k)
+
+        // The champagne bezel, fixed
+        rotate(110f, pivot = c) {
             drawCircle(
                 brush = Brush.sweepGradient(
-                    0f to GoldDeep,
-                    0.25f to accent,
-                    0.5f to GoldLight,
-                    0.75f to GoldDeep,
-                    1f to GoldDeep,
+                    listOf(
+                        Color(0xFF5A4520), Color(0xFFC79A55), Color(0xFFE8C98A), Color(0xFFFFF6E0),
+                        Color(0xFFD9B25A), Color(0xFF6B5024), Color(0xFFA9843F), Color(0xFFF3DFB0),
+                        Color(0xFF5A4520)
+                    ),
                     center = c
                 ),
                 radius = r,
                 center = c,
-                style = Stroke(width = 6f * u)
+                style = Stroke(width = 1.8f * k)
             )
         }
 
-        // Heartbeat ring: one ring leaves the bezel on every beat while it listens
-        if (f.state == OrbState.LISTENING && f.beat > 0.02f) {
-            drawCircle(
-                color = accent.copy(alpha = 0.34f * f.beat),
-                radius = r * (1.04f + (1f - f.beat) * 0.16f),
-                center = c,
-                style = Stroke(width = 2.6f * u)
-            )
-        }
+        // The state's own mark inside the glass
+        drawMark(f, c, r, k)
+    }
+}
 
-        // Studio specular highlight: it travels round the bezel always, and faster while it listens
+/** One gold ribbon: a cubic curve, then a second one continuing it, in the preview's 100x100 box. */
+private class Ribbon(val pts: FloatArray, val w: Float, val a: Float)
+
+private val RIBBONS_A = listOf(
+    Ribbon(
+        floatArrayOf(6f, 64f, 24f, 46f, 38f, 72f, 56f, 50f, 80f, 24f, 96f, 40f),
+        4.4f, 0.95f
+    ),
+    Ribbon(
+        floatArrayOf(10f, 33f, 28f, 53f, 44f, 24f, 62f, 43f, 84f, 63f, 97f, 55f),
+        2.8f, 0.62f
+    )
+)
+
+private val RIBBONS_B = listOf(
+    Ribbon(
+        floatArrayOf(18f, 82f, 33f, 58f, 50f, 78f, 64f, 56f, 79f, 42f, 92f, 48f),
+        2.6f, 0.55f
+    ),
+    Ribbon(
+        floatArrayOf(4f, 52f, 22f, 66f, 40f, 40f, 58f, 62f, 78f, 74f, 95f, 64f),
+        1.8f, 0.38f
+    )
+)
+
+private fun DrawScope.drawRibbons(f: OrbFrame, c: Offset, r: Float, k: Float, angle: Float, first: Boolean) {
+    val alpha = 0.55f * f.rib
+    if (alpha <= 0.01f) return
+    rotate(angle, pivot = c) {
+        for (rib in if (first) RIBBONS_A else RIBBONS_B) {
+            val p = rib.pts
+            val path = Path()
+            path.moveTo(px(p[0], c, r), py(p[1], c, r))
+            path.cubicTo(px(p[2], c, r), py(p[3], c, r), px(p[4], c, r), py(p[5], c, r), px(p[6], c, r), py(p[7], c, r))
+            // The preview's S command: the first control point mirrors the one before it.
+            val rx = 2f * p[6] - p[4]
+            val ry = 2f * p[7] - p[5]
+            path.cubicTo(px(rx, c, r), py(ry, c, r), px(p[8], c, r), py(p[9], c, r), px(p[10], c, r), py(p[11], c, r))
+            val w = rib.w * 2f * r / 100f
+            val a = alpha * rib.a
+            val brush = Brush.linearGradient(
+                0f to Color.Transparent,
+                0.34f to Color(0xFF, 0xEF, 0xC6).copy(alpha = a),
+                0.62f to Color(0xF0, 0xCE, 0x84).copy(alpha = a * 0.85f),
+                1f to Color(0xC9, 0xA2, 0x27).copy(alpha = 0f),
+                start = Offset(px(0f, c, r), py(20f, c, r)),
+                end = Offset(px(100f, c, r), py(80f, c, r))
+            )
+            // The preview blurs these by 0.9px: a wider, fainter pass underneath does the same.
+            drawPath(path, brush, alpha = 0.35f, style = Stroke(width = w * 2.4f, cap = StrokeCap.Round))
+            drawPath(path, brush, alpha = 1f, style = Stroke(width = w, cap = StrokeCap.Round))
+        }
+    }
+}
+
+private fun px(x: Float, c: Offset, r: Float) = c.x - r + x / 100f * 2f * r
+private fun py(y: Float, c: Offset, r: Float) = c.y - r + y / 100f * 2f * r
+
+/** The comet: transparent for 250 degrees, then it fades up to a solid white-gold tip. */
+private fun DrawScope.drawArcComet(f: OrbFrame, c: Offset, r: Float, k: Float) {
+    val radius = r + 0.35f * k
+    val width = 2.3f * k
+    val start = f.arcAngle
+    val segments = 44
+    for (i in 0 until segments) {
+        val t0 = i / segments.toFloat()
+        val t1 = (i + 1) / segments.toFloat()
+        val deg = 250f + t0 * 110f
+        val a = when {
+            deg < 300f -> (deg - 250f) / 50f * 0.5f
+            deg < 350f -> 0.5f + (deg - 300f) / 50f * 0.45f
+            else -> 0.95f + (deg - 350f) / 10f * 0.05f
+        }
+        val color = if (deg < 300f) Color(0xE8, 0xC9, 0x8A) else Color(0xFF, 0xF3, 0xD6)
         drawArc(
-            color = Color.White.copy(alpha = 0.36f),
-            startAngle = 200f + f.clock * (if (f.state == OrbState.LISTENING) 0.10f else 0.028f),
-            sweepAngle = 60f,
+            color = color.copy(alpha = a * f.arcOp),
+            startAngle = start + deg,
+            sweepAngle = (t1 - t0) * 110f + 1.2f,
             useCenter = false,
-            topLeft = Offset(c.x - r * 0.82f, c.y - r * 0.82f),
-            size = androidx.compose.ui.geometry.Size(r * 1.64f, r * 1.64f),
-            style = Stroke(width = 5.5f * u, cap = StrokeCap.Round)
+            topLeft = Offset(c.x - radius, c.y - radius),
+            size = Size(radius * 2f, radius * 2f),
+            style = Stroke(width = width, cap = StrokeCap.Butt)
         )
+    }
+    // Its soft glow
+    drawArc(
+        color = Color(0xFF, 0xE6, 0xAF).copy(alpha = 0.18f * f.arcOp),
+        startAngle = start + 250f,
+        sweepAngle = 110f,
+        useCenter = false,
+        topLeft = Offset(c.x - radius, c.y - radius),
+        size = Size(radius * 2f, radius * 2f),
+        style = Stroke(width = width * 3.4f)
+    )
+}
 
-        // Orbiting bead
-        if (f.state == OrbState.THINKING || f.state == OrbState.LISTENING) {
-            val ba = f.bezel * 2f * PI.toFloat() / 180f
-            drawCircle(
-                color = GoldLight,
-                radius = 7f * u,
-                center = Offset(c.x + cos(ba) * r, c.y + sin(ba) * r)
+/** The small mark in the middle: dots, a mic, a wave, a tick, a bang. */
+private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
+    val s = 0.42f * 2f * r
+    val w = 2.1f * k
+    val color = Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.92f)
+    val dot = 4.5f * k
+    when (f.state) {
+        OrbState.IDLE -> {
+            val gap = dot + 3.5f * k
+            val alphas = floatArrayOf(0.85f, 1f, 0.6f)
+            for (i in -1..1) {
+                drawCircle(
+                    color = color.copy(alpha = alphas[i + 1]),
+                    radius = dot / 2f,
+                    center = Offset(c.x + i * gap, c.y)
+                )
+            }
+        }
+        OrbState.THINKING -> {
+            val gap = dot + 3.5f * k
+            val alphas = floatArrayOf(0.85f, 1f, 0.6f)
+            for (i in -1..1) {
+                val phase = ((f.clock / 1050f) - i * 0.18f)
+                val pulse = 0.25f + 0.75f * ((sin(phase * 2f * PI.toFloat()) + 1f) / 2f)
+                drawCircle(
+                    color = color.copy(alpha = alphas[i + 1] * pulse),
+                    radius = dot / 2f,
+                    center = Offset(c.x + i * gap, c.y)
+                )
+            }
+        }
+        OrbState.LISTENING -> {
+            val hw = s * 0.11f
+            val hh = s * 0.22f
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(c.x - hw, c.y - s * 0.30f),
+                size = Size(hw * 2f, hh * 2f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(hw, hw),
+                style = Stroke(width = w)
             )
+            drawArc(
+                color = color,
+                startAngle = 0f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(c.x - s * 0.22f, c.y - s * 0.02f),
+                size = Size(s * 0.44f, s * 0.44f),
+                style = Stroke(width = w, cap = StrokeCap.Round)
+            )
+            drawLine(
+                color = color,
+                start = Offset(c.x, c.y + s * 0.20f),
+                end = Offset(c.x, c.y + s * 0.34f),
+                strokeWidth = w,
+                cap = StrokeCap.Round
+            )
+        }
+        OrbState.SPEAKING -> {
+            for (i in 0 until 4) {
+                val half = s * (0.10f + i * 0.075f)
+                val dx = s * (0.10f + i * 0.10f)
+                drawArc(
+                    color = color.copy(alpha = 1f - i * 0.18f),
+                    startAngle = -50f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - dx - half, c.y - half),
+                    size = Size(half * 2f, half * 2f),
+                    style = Stroke(width = w, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = color.copy(alpha = 1f - i * 0.18f),
+                    startAngle = 130f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(c.x + dx - half, c.y - half),
+                    size = Size(half * 2f, half * 2f),
+                    style = Stroke(width = w, cap = StrokeCap.Round)
+                )
+            }
+        }
+        OrbState.SUCCESS -> {
+            val path = Path()
+            path.moveTo(c.x - s * 0.20f, c.y)
+            path.lineTo(c.x - s * 0.04f, c.y + s * 0.16f)
+            path.lineTo(c.x + s * 0.22f, c.y - s * 0.18f)
+            drawPath(path, color, style = Stroke(width = w, cap = StrokeCap.Round))
+        }
+        OrbState.ERROR -> {
+            drawLine(
+                color = color,
+                start = Offset(c.x, c.y - s * 0.22f),
+                end = Offset(c.x, c.y + s * 0.06f),
+                strokeWidth = w,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = color, radius = w * 0.9f, center = Offset(c.x, c.y + s * 0.20f))
         }
     }
 }
@@ -354,7 +572,7 @@ fun NabdOrb(
         }
     }
     Canvas(modifier) {
-        val r = min(size.width, size.height) * (PREVIEW_R / 536f)
+        val r = min(size.width, size.height) * (PREVIEW_R / 117.2f)
         drawOrb(frame.value, Offset(size.width / 2f, size.height / 2f), r)
     }
 }
