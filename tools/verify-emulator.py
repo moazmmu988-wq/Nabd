@@ -261,6 +261,19 @@ def main():
         note("overlay notification=%r" % notification_text())
         note("OverlayService running=%s" % ("OverlayService" in (shell("dumpsys", "activity", "services", "com.moaz.nabd").stdout or "")))
 
+        # ---- 3b. is the orb actually on top of other screens? -------------
+        # The suite says it is missing over the launcher; the frames from earlier runs show it
+        # over Settings. Both are photographed here, with nothing else going on.
+        shell("input", "keyevent", "3")
+        time.sleep(3.0)
+        shot("02b-launcher-with-orb")
+        note("launcher: foreground app = " + (shell("dumpsys", "activity", "activities").stdout or "").split("mResumedActivity")[-1][:120].replace("\n", " "))
+        shell("am", "start", "-a", "android.settings.SETTINGS")
+        time.sleep(3.0)
+        shot("02c-settings-with-orb")
+        shell("am", "start", "-W", "-n", "com.moaz.nabd/.MainActivity")
+        time.sleep(2.0)
+
         # ---- 4. a command that needs no screen control: the timing --------
         wait_idle()
         broadcast("البطارية كام")
@@ -290,6 +303,7 @@ def main():
          "enabled_accessibility_services").stdout or "").strip())
     wait_idle()
     broadcast("افتح الإعدادات")
+    time.sleep(7.0)
     wait_idle()
     # Opening Settings is an intent: nothing is pressed, so no cursor is ever drawn. The press
     # is what has to be watched, so the next sentence is one whose only outcome is a tap.
