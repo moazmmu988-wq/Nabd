@@ -125,6 +125,50 @@ class Store(ctx: Context) {
         reload()
     }
 
+    /** Money coming in is not a negative expense: it is its own row, and it moves the balance. */
+    fun addIncome(amount: Int, note: String, cat: String): Long {
+        val w = helper.writableDatabase
+        val id = w.insert("tx", null, ContentValues().apply {
+            put("amount", amount); put("note", note); put("cat", cat)
+            put("type", "INCOME"); put("ts", System.currentTimeMillis())
+        })
+        w.execSQL("UPDATE meta SET v = CAST(CAST(v AS INTEGER) + $amount AS TEXT) WHERE k='income'")
+        reload()
+        return id
+    }
+
+    /** The task he just said he finished, found by the words he used for it. */
+    fun completeTask(spoken: String): Task? {
+        val want = Apps.squash(spoken)
+        if (want.isEmpty()) return null
+        val hit = tasks.firstOrNull { !it.done && Apps.squash(it.title) == want }
+            ?: tasks.firstOrNull { !it.done && Apps.squash(it.title).contains(want) }
+            ?: tasks.firstOrNull { !it.done && want.contains(Apps.squash(it.title)) }
+            ?: return null
+        toggleTask(hit.id)
+        return hit
+    }
+
+    fun lastCommand(): String? {
+        val v = helper.readableDatabase.rawQuery("SELECT v FROM meta WHERE k='last'", null).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        return v?.ifBlank { null }
+    }
+
+    fun rememberCommand(text: String) {
+        helper.writableDatabase.insertWithOnConflict(
+            "meta", null,
+            ContentValues().apply { put("k", "last"); put("v", text.take(300)) },
+            SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    /** What he spent today and this month, from the rows themselves. */
+    fun spentSince(from: Long): Int = txs
+        .filter { it.type == "EXPENSE" && it.ts >= from }
+        .sumOf { it.amount }
+
     val spentToday: Int get() = txs.filter { it.type == "EXPENSE" }.sumOf { it.amount }
     val totalExpenses: Int get() = txs.filter { it.type == "EXPENSE" }.sumOf { it.amount }
     val balance: Int get() = income - totalExpenses
@@ -143,5 +187,218 @@ class Store(ctx: Context) {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: return null
         return runCatching { JSONObject(v) }.getOrNull()
+    }
+}
+
+/**
+ * الأسماء اللي بيسمي بيها التطبيقات، محفوظة أول مرة تتعرّف.
+ *
+ * When a spoken name is resolved to an app, the pair is kept. The next time he says it the
+ * answer is immediate and unambiguous, with no fuzzy search over every app on the phone and no
+ * chance of landing on a different app whose name happens to be close.
+ */
+object Aliases {
+    private const val PREFS = "nabd_alias"
+    private const val KEY = "map"
+    private const val MAX = 120
+
+    private fun read(ctx: Context): JSONObject = runCatching {
+        JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}") ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    /** The package he meant last time he said this, if that app is still on the phone. */
+    fun find(ctx: Context, spoken: String): String? {
+        val key = Apps.squash(spoken)
+        if (key.isBlank()) return null
+        return read(ctx).optString(key, "").ifBlank { null }
+    }
+
+    fun remember(ctx: Context, spoken: String, pkg: String) {
+        val key = Apps.squash(spoken)
+        if (key.isBlank() || pkg.isBlank()) return
+        runCatching {
+            val all = read(ctx)
+            if (all.optString(key) == pkg) return
+            all.put(key, pkg)
+            // Keep the map small: the newest names are the ones he still uses.
+            if (all.length() > MAX) {
+                val keys = all.keys().asSequence().toList()
+                for (k in keys.take(all.length() - MAX)) all.remove(k)
+            }
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY, all.toString()).apply()
+        }
+    }
+
+    fun forget(ctx: Context, spoken: String) {
+        val key = Apps.squash(spoken)
+        runCatching {
+            val all = read(ctx)
+            if (!all.has(key)) return
+            all.remove(key)
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY, all.toString()).apply()
+        }
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, "{}").apply()
+    }
+}
+
+
+/**
+ * ذاكرة صغيرة للحاجات اللي بتتقال مرة واحدة: «ردود قصيرة»، «الصوت واطي»، واسم التطبيق اللي
+ * بيقول عليه. بتتبعت للموديل مع كل نداء، فمش لازم تتقال تاني.
+ */
+object Tone {
+    private const val PREFS = "nabd_tone"
+    private const val KEY = "notes"
+
+    private fun read(ctx: Context): JSONObject = runCatching {
+        JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}") ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    private fun write(ctx: Context, o: JSONObject) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, o.toString()).apply()
+    }
+
+    fun remember(ctx: Context, key: String, sentence: String) {
+        runCatching {
+            val o = read(ctx)
+            o.put(key, sentence)
+            write(ctx, o)
+        }
+    }
+
+    fun get(ctx: Context, key: String): String? = read(ctx).optString(key).ifBlank { null }
+
+    /** What the model is told about him, in one line. */
+    fun describe(ctx: Context): String {
+        val o = read(ctx)
+        if (o.length() == 0) return ""
+        val said = o.keys().asSequence().mapNotNull { o.optString(it).ifBlank { null } }.toList()
+        return if (said.isEmpty()) "" else "حاجات معاذ قالها عن نفسه: " + said.joinToString("، ") + "."
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, "{}").apply()
+    }
+}
+
+/**
+ * الصيغة اللي اتصلّحت مرة: لما يقول «لأ مش كده، قصدي…» ويتنفّذ صح، الجملة الجديدة بتتحفظ
+ * ومعناها، فلو قالها تاني تتنفّذ على طول من غير ما يسأل.
+ */
+object Synonyms {
+    private const val PREFS = "nabd_syn"
+    private const val KEY = "map"
+    private const val MAX = 200
+
+    private fun read(ctx: Context): JSONObject = runCatching {
+        JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}") ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    fun find(ctx: Context, sentence: String): String? {
+        val key = Egyptian.fold(sentence)
+        if (key.isBlank()) return null
+        return read(ctx).optString(key).ifBlank { null }
+    }
+
+    fun save(ctx: Context, sentence: String, step: Egyptian.Step) {
+        val key = Egyptian.fold(sentence)
+        if (key.isBlank() || !step.known) return
+        runCatching {
+            val all = read(ctx)
+            all.put(key, step.kind.name + "|" + step.target + "|" + step.extra)
+            if (all.length() > MAX) {
+                for (k in all.keys().asSequence().toList().take(all.length() - MAX)) all.remove(k)
+            }
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY, all.toString()).apply()
+        }
+    }
+
+    /** The saved meaning back as a step, so it can be carried out without parsing again. */
+    fun step(ctx: Context, sentence: String): Egyptian.Step? {
+        val raw = find(ctx, sentence) ?: return null
+        val parts = raw.split("|")
+        if (parts.size < 3) return null
+        val kind = runCatching { Egyptian.Kind.valueOf(parts[0]) }.getOrNull() ?: return null
+        return Egyptian.Step(kind, parts[1], parts[2], sentence)
+    }
+}
+
+/** أكتر التطبيقات اللي بيفتحها، عشان الأقرب في السؤال يبقى هو اللي بيستخدمه فعلًا. */
+object AppUse {
+    private const val PREFS = "nabd_appuse"
+    private const val KEY = "counts"
+
+    private fun read(ctx: Context): JSONObject = runCatching {
+        JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}") ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    fun hit(ctx: Context, pkg: String) {
+        if (pkg.isBlank()) return
+        runCatching {
+            val o = read(ctx)
+            o.put(pkg, o.optInt(pkg) + 1)
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY, o.toString()).apply()
+        }
+    }
+
+    fun count(ctx: Context, pkg: String): Int = read(ctx).optInt(pkg)
+
+    /** Most opened first, and nothing at all until he has opened something through نَبْض. */
+    fun ranked(ctx: Context): List<Pair<String, Int>> {
+        val o = read(ctx)
+        val out = ArrayList<Pair<String, Int>>()
+        for (k in o.keys()) {
+            val n = o.optInt(k)
+            if (n > 0) out.add(k to n)
+        }
+        return out.sortedByDescending { it.second }
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, "{}").apply()
+    }
+}
+
+
+/**
+ * الرسالة المستنية تأكيده. مفيش رسالة بتخرج باسمه من غير «أكد».
+ */
+object Pending {
+    private const val PREFS = "nabd_pending"
+    private const val KEY = "one"
+
+    fun save(ctx: Context, number: String, contact: String, message: String) {
+        runCatching {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(
+                KEY,
+                JSONObject().put("number", number).put("contact", contact).put("message", message).toString()
+            ).apply()
+        }
+    }
+
+    /** The pending message, and it is gone the moment it is read: one yes, one message. */
+    fun take(ctx: Context): Triple<String, String, String>? {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY, null) ?: return null
+        prefs.edit().remove(KEY).apply()
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return Triple(o.optString("number"), o.optString("contact"), o.optString("message"))
+    }
+
+    fun peek(ctx: Context): Triple<String, String, String>? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
+        val o = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return Triple(o.optString("number"), o.optString("contact"), o.optString("message"))
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
     }
 }

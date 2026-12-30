@@ -68,8 +68,23 @@ object Apps {
         "تيك توك" to "com.zhiliaoapp.musically", "tiktok" to "com.zhiliaoapp.musically",
         "تويتر" to "com.twitter.android", "x" to "com.twitter.android",
         "تليفون" to "com.samsung.android.dialer", "الاتصالات" to "com.samsung.android.dialer",
+        "الالعاب" to "com.sec.android.app.gamehub",
+        "سناب" to "com.snapchat.android", "سناب شات" to "com.snapchat.android",
+        "snapchat" to "com.snapchat.android",
+        "ماسنجر" to "com.facebook.orca", "messenger" to "com.facebook.orca",
+        "درايف" to "com.google.android.apps.docs", "drive" to "com.google.android.apps.docs",
+        "فوتو" to "com.google.android.apps.photos", "photos" to "com.google.android.apps.photos",
+        "سبوتيفاي" to "com.spotify.music", "spotify" to "com.spotify.music",
+        "نتفليكس" to "com.netflix.mediaclient", "netflix" to "com.netflix.mediaclient",
+        "زوم" to "us.zoom.videomeetings", "zoom" to "us.zoom.videomeetings",
+        "تيمز" to "com.microsoft.teams", "teams" to "com.microsoft.teams",
+        "ديسكورد" to "com.discord", "discord" to "com.discord",
         "الرسايل" to "com.samsung.android.messaging", "الرسائل" to "com.samsung.android.messaging",
-        "الالعاب" to "com.sec.android.app.gamehub"
+        "التقويم" to "com.samsung.android.calendar", "الكالندر" to "com.samsung.android.calendar",
+        "الملاحظات" to "com.samsung.android.app.notes", "نوتس" to "com.samsung.android.app.notes",
+        "المتجر بلاي" to "com.android.vending", "ضبط" to "com.android.settings",
+        "اكس" to "com.twitter.android",
+        "التليفون" to "com.samsung.android.dialer", "الديالر" to "com.samsung.android.dialer",
     )
 
     /** Words that carry no name: the command itself and the filler he speaks. */
@@ -96,20 +111,41 @@ object Apps {
         return if (n.length > 4 && n.startsWith("ال")) n.substring(2) else n
     }
 
-    /** The app he meant, or null. */
+    /** A package that is really installed and launchable, with its own label. */
+    private fun launchable(ctx: Context, pkg: String): App? {
+        if (pkg.isBlank()) return null
+        ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return null
+        val label = runCatching {
+            ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+        return App(label, pkg)
+    }
+
+    /**
+     * The app he meant, or null. The names he has already used for an app on this phone are
+     * checked first, so the same word always lands on the same app and costs nothing to find.
+     */
     fun find(ctx: Context, spoken: String): App? {
+        if (squash(spoken).isEmpty()) return null
+        Aliases.find(ctx, spoken)?.let { pkg ->
+            val app = launchable(ctx, pkg)
+            if (app != null) return app
+            // Uninstalled since: forget the name rather than keep pointing at nothing.
+            Aliases.forget(ctx, spoken)
+        }
+        val hit = match(ctx, spoken) ?: return null
+        Aliases.remember(ctx, spoken, hit.pkg)
+        return hit
+    }
+
+    /** The search itself, from the aliases down to the fuzzy last resort. */
+    private fun match(ctx: Context, spoken: String): App? {
         val want = squash(spoken)
         if (want.isEmpty()) return null
 
         // First the packages the aliases name, checked directly: this works even when the system
         // hides the app list from us, which is what "opens nothing" looked like on his phone.
-        fun direct(pkg: String): App? {
-            ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return null
-            val label = runCatching {
-                ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
-            }.getOrDefault(pkg)
-            return App(label, pkg)
-        }
+        fun direct(pkg: String): App? = launchable(ctx, pkg)
         ALIASES[want]?.let { direct(it) }?.let { return it }
         ALIASES.entries.firstOrNull { squash(it.key) == want }?.let { e -> direct(e.value)?.let { return it } }
 
@@ -136,6 +172,24 @@ object Apps {
         val i = ctx.packageManager.getLaunchIntentForPackage(app.pkg) ?: return false
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         return runCatching { ctx.startActivity(i) }.isSuccess
+    }
+
+    /** The apps he opens most, as labels, for the home screen. Empty until there is a count. */
+    fun mostUsed(ctx: Context, limit: Int = 5): List<String> = mostUsedApps(ctx, limit).map { it.label }
+
+    /** The same list with their packages, for anything that needs to open them. */
+    fun mostUsedApps(ctx: Context, limit: Int = 5): List<App> {
+        if (limit <= 0) return emptyList()
+        val ranked = runCatching { AppUse.ranked(ctx) }.getOrDefault(emptyList())
+        if (ranked.isEmpty()) return emptyList()
+        val installed = all(ctx).associateBy { it.pkg }
+        val out = ArrayList<App>()
+        for ((pkg, _) in ranked) {
+            val app = installed[pkg] ?: launchable(ctx, pkg) ?: continue
+            out.add(app)
+            if (out.size >= limit) break
+        }
+        return out
     }
 
     /** Only what he can launch, for the list he asked to see. */

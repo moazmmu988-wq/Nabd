@@ -162,8 +162,8 @@ files:
   app/src/main/java/com/moaz/nabd/NabdLog.kt: "The last sixty things that happened, kept on the phone so a wrong action can be traced without developer options. Nothing leaves the device."
 
   # --- the shell
-  app/src/main/java/com/moaz/nabd/MainActivity.kt: "The app itself when it is on screen: the session that owns the store and the timer, the permission requests, and the root composable that moves between splash, home and settings."
-  app/src/main/AndroidManifest.xml: "Every permission, service and receiver the app declares, and the disclosure text Android shows for the accessibility service."
+  app/src/main/java/com/moaz/nabd/MainActivity.kt: "The app itself when it is on screen: the session that owns the store and the timer, every permission request (microphone, overlay, notifications, and the one-time call and contacts ask), and the root composable that moves between splash, home and settings."
+  app/src/main/AndroidManifest.xml: "Every permission, service and receiver the app declares, including READ_CONTACTS and CALL_PHONE for calling by name, and the disclosure text Android shows for the accessibility service."
   app/src/debug/AndroidManifest.xml: "Debug-only declarations: the harness activity and the receiver that feeds recognised text into the overlay when the emulator has no microphone."
   app/src/debug/java/com/moaz/nabd/DebugBridge.kt: "Debug only. Feeds recognised text into the same handler a real recognition result would use, so the overlay can be tested on an emulator."
   app/src/debug/java/com/moaz/nabd/Harness.kt: "Debug only. The real screens and the real orb, pinned to an exact instant and state so the instrumented tests can photograph every stage."

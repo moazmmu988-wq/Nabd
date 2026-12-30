@@ -3,7 +3,9 @@ package com.moaz.nabd
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.view.KeyEvent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
@@ -63,4 +65,125 @@ object Device {
 
     /** Everything at once, for «إيه حالة الفون». */
     fun state(ctx: Context): String = battery(ctx) + "، " + net(ctx) + "، " + volume(ctx)
+
+    // ---- calling, and the clipboard ----
+
+    /**
+     * The number of the person he named, when the app is allowed to read contacts. Null when it
+     * is not allowed, or when nothing matches: the caller asks «مين؟» instead of dialling the
+     * first thing that looks close.
+     */
+    fun numberFor(ctx: Context, name: String): String? {
+        val want = Apps.norm(name)
+        if (want.isBlank()) return null
+        return runCatching {
+            val uri = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val cols = arrayOf(
+                android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            ctx.contentResolver.query(uri, cols, null, null, null)?.use { cur ->
+                var best: String? = null
+                var bestScore = 0
+                while (cur.moveToNext()) {
+                    val n = Apps.norm(cur.getString(0).orEmpty())
+                    if (n.isBlank()) continue
+                    val score = when {
+                        n == want -> 100
+                        n.startsWith(want) -> 70
+                        n.contains(want) -> 50
+                        else -> 0
+                    }
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = cur.getString(1)
+                    }
+                }
+                best
+            }
+        }.getOrNull()
+    }
+
+    /** Dials straight away when the phone lets it, and says so plainly when it does not. */
+    fun callNow(ctx: Context, number: String): Pair<Boolean, String> {
+        val clean = number.replace(" ", "")
+        val direct = Intent(Intent.ACTION_CALL, android.net.Uri.parse("tel:" + clean))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { ctx.startActivity(direct) }.isSuccess) {
+            return true to "بتصل بـ " + clean
+        }
+        val dial = Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + clean))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return if (runCatching { ctx.startActivity(dial) }.isSuccess) {
+            true to "فتحت الاتصال بـ " + clean + " — محتاج إذن الاتصال عشان أتصل لوحدي"
+        } else {
+            false to "مش قادر أفتح الاتصال"
+        }
+    }
+
+    fun copy(ctx: Context, text: String): String {
+        val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+            ?: return "مفيش حافظة على الجهاز"
+        return runCatching {
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("نبض", text))
+            "نسخت «" + text + "»"
+        }.getOrElse { "مقدرتش أنسخ" }
+    }
+
+    // ---- the switches he asks for by voice ----
+
+    private fun music(ctx: Context): AudioManager? = ctx.getSystemService(AudioManager::class.java)
+
+    /** One press of the volume key, in software: the phone's own step, not a number I made up. */
+    private fun stepVolume(ctx: Context, up: Boolean): String {
+        val am = music(ctx) ?: return "مش عارف أوصل للصوت"
+        val dir = if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        runCatching { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI) }
+        return volume(ctx)
+    }
+
+    fun louder(ctx: Context): String = stepVolume(ctx, true)
+    fun softer(ctx: Context): String = stepVolume(ctx, false)
+
+    fun mute(ctx: Context): String {
+        val am = music(ctx) ?: return "مش عارف أوصل للصوت"
+        val ok = runCatching {
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI)
+        }.isSuccess
+        return if (ok) "كتمت الصوت" else "مقدرتش أكتم الصوت"
+    }
+
+    /** Play, pause, next, previous: the same keys the headset sends. */
+    fun media(ctx: Context, what: String): String {
+        val am = music(ctx) ?: return "مش عارف أوصل للموسيقى"
+        val key = when (what) {
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY
+        }
+        val sent = runCatching {
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+        }.isSuccess
+        val said = when (what) {
+            "pause" -> "وقفت الموسيقى"
+            "next" -> "اللي بعدها"
+            "previous" -> "اللي قبلها"
+            else -> "شغلت الموسيقى"
+        }
+        return if (sent) said else "مقدرتش أوصل للموسيقى"
+    }
+
+    /** The flashlight, through the camera service the system already runs. */
+    fun torch(ctx: Context, on: Boolean): String {
+        val cm = ctx.getSystemService(CameraManager::class.java) ?: return "مفيش كشاف على الجهاز"
+        val id = runCatching { cm.cameraIdList.firstOrNull { it.isNotEmpty() } }.getOrNull()
+            ?: return "مفيش كاميرا أفتح منها الكشاف"
+        return runCatching {
+            cm.setTorchMode(id, on)
+            if (on) "شغلت الكشاف" else "قفلت الكشاف"
+        }.getOrElse { "مقدرتش أفتح الكشاف" }
+    }
+
 }

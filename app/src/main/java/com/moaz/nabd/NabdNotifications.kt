@@ -43,18 +43,32 @@ class NabdNotifications : NotificationListenerService() {
             return flat.contains(ctx.packageName)
         }
 
+        /**
+         * The page that switches *this app's* notification access on. The general notification
+         * settings page has no such switch, which is why pressing the button used to look like
+         * it did nothing.
+         */
         fun openSettings(ctx: Context) {
-            val i = Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+            val component = android.content.ComponentName(ctx, NabdNotifications::class.java)
+            // 1. Straight to our own row, on the Android versions that have a detail page.
+            val detail = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(
+                    android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    component.flattenToString()
+                )
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { ctx.startActivity(i) }
-                .onFailure {
-                    runCatching {
-                        ctx.startActivity(
-                            Intent(android.provider.Settings.ACTION_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
+            if (runCatching { ctx.startActivity(detail) }.isSuccess) return
+            // 2. The list of apps that may read notifications.
+            val list = Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { ctx.startActivity(list) }.isSuccess) return
+            // 3. Only then the general page, and say plainly that it is the wrong one.
+            runCatching {
+                ctx.startActivity(
+                    Intent(android.provider.Settings.ACTION_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
         }
 
         /** The notifications that are on the screen right now, newest first. */
