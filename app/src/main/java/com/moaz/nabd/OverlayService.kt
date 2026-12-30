@@ -52,12 +52,16 @@ class OverlayService : Service() {
     companion object {
         @Volatile private var running = false
         @Volatile private var active: OverlayService? = null
+        /** Debug builds only: the emulator has no microphone, so the window can be proven without it. */
+        @Volatile var listenForWakeWord = true
 
         const val ACTION_STOP = "com.moaz.nabd.OVERLAY_STOP"
         private const val NOTIF_ID = 79
         private const val CHANNEL = "nabd_orb"
 
         fun isRunning(): Boolean = running
+
+        fun setListening(on: Boolean) { listenForWakeWord = on }
 
         /** Debug builds only: feeds recognised text in, exactly as the recogniser would. */
         fun inject(text: String): Boolean {
@@ -115,7 +119,7 @@ class OverlayService : Service() {
             return
         }
         showOrb()
-        main.post { listen() }
+        if (listenForWakeWord) main.post { listen() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY

@@ -11,8 +11,16 @@ import android.content.Intent
  */
 class DebugHeardReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action == ACTION_NO_MIC) {
+            OverlayService.setListening(false)
+            return
+        }
         val text = intent.getStringExtra("text").orEmpty()
         if (text.isBlank()) return
         OverlayService.inject(text)
+    }
+
+    companion object {
+        const val ACTION_NO_MIC = "com.moaz.nabd.DEBUG_NO_MIC"
     }
 }

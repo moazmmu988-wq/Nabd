@@ -13,9 +13,13 @@ import java.io.File
 /**
  * The orb outside the app: it has to keep running over the launcher and over another app,
  * open when «يا نبض» arrives, and land the command that follows in the real data.
+ *
+ * The emulator has no microphone and dies when one is opened, so this class starts the orb with
+ * the recogniser switched off and feeds the recognised phrase in through the debug bridge. The
+ * window, the wake handler and the command are the real ones; only the audio capture is absent.
  */
 @RunWith(AndroidJUnit4::class)
-class OverlayTest {
+class OverlayWindowTest {
 
     private val dev: UiDevice
         get() = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
@@ -39,6 +43,9 @@ class OverlayTest {
 
     @Test
     fun theOrbRunsOverOtherAppsAndAnswersTheWakeWord() {
+        // No microphone on this device: the window and the wake handler are what is proven here.
+        dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_NO_MIC")
+        Thread.sleep(400)
         startApp()
 
         val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8000)

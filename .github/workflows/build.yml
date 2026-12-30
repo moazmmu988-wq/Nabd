@@ -122,9 +122,9 @@ jobs:
             timeout 60 adb shell run-as com.moaz.nabd ls files > /tmp/f.txt 2>/dev/null || true
             for f in $(tr -d '\r' < /tmp/f.txt 2>/dev/null); do timeout 30 adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" 2>/dev/null || true; done
             adb shell am force-stop com.moaz.nabd || true
-            timeout 420 adb shell am instrument -w -e class com.moaz.nabd.OverlayTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_overlay.txt 2>&1 || true
-            sed -n '1,80p' t_overlay.txt 2>/dev/null || true
-            grep -q "OK (" t_overlay.txt 2>/dev/null || touch FAILED
+            timeout 420 adb shell am instrument -w -e class com.moaz.nabd.OverlayWindowTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_overlaywin.txt 2>&1 || true
+            sed -n '1,80p' t_overlaywin.txt 2>/dev/null || true
+            grep -q "OK (" t_overlaywin.txt 2>/dev/null || touch FAILED
             timeout 60 adb shell run-as com.moaz.nabd ls files > /tmp/f.txt 2>/dev/null || true
             for f in $(tr -d '\r' < /tmp/f.txt 2>/dev/null); do timeout 30 adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" 2>/dev/null || true; done
             adb shell am force-stop com.moaz.nabd || true

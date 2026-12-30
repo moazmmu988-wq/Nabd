@@ -24,8 +24,10 @@ class FlowTest {
 
     private fun start() {
         dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
-        assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 20_000))
-        dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
+        // The splash runs on a cold start; a warm one goes straight to the orb.
+        if (dev.wait(Until.findObject(By.desc("splash-stage")), 6_000) != null) {
+            dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
+        }
         Thread.sleep(1200)
         shot("diag_after_splash.png")
         dev.dumpWindowHierarchy(File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "diag_ui.xml"))
