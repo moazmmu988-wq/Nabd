@@ -88,6 +88,9 @@ class OverlayService : Service() {
         fun stop(ctx: Context) {
             ctx.stopService(Intent(ctx, OverlayService::class.java))
         }
+
+        /** Longer than any answer should take: a guard, not a schedule. */
+        const val WORK_MAX_MS = 30_000L
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -280,11 +283,6 @@ class OverlayService : Service() {
      * breath. Now: a single pending restart, a real gap between sessions, backoff that grows, and
      * a pause when the recogniser keeps refusing.
      */
-    private companion object {
-        /** Longer than any answer should take: a guard, not a schedule. */
-        const val WORK_MAX_MS = 30_000L
-    }
-
     private fun scheduleListen(afterMs: Long) {
         if (stopping) return
         pending?.let { main.removeCallbacks(it) }
