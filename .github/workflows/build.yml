@@ -133,10 +133,10 @@ jobs:
             adb shell settings put global transition_animation_scale 1.0 || true
             adb shell settings put global animator_duration_scale 1.0 || true
             adb shell input keyevent 82 || true
-            for i in $(seq 1 25); do
-              if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
-              sleep 1
-            done
+            # One line, always: the emulator runner hands this script to /usr/bin/sh one line at a
+            # time, so a loop written across lines reaches sh as a lone `for ... do` and dies with
+            # "Syntax error: end of file unexpected" before adb install ever runs.
+            sleep 25
             adb install -r apks/nabd-debug.apk || true
             adb install -r apks/nabd-androidTest.apk || true
             adb shell pm grant com.moaz.nabd android.permission.RECORD_AUDIO || true
