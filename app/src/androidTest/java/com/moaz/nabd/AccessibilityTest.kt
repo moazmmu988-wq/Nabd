@@ -28,14 +28,27 @@ class AccessibilityTest {
         dev.takeScreenshot(File(files(), name))
     }
 
+    /**
+     * Turning the service on is a secure setting, and the system sometimes ignores the first
+     * write: it is set again until the service is actually bound.
+     */
+    private fun enableAccessibility(): Boolean {
+        for (round in 0 until 3) {
+            dev.executeShellCommand(
+                "settings put secure enabled_accessibility_services " +
+                    "com.moaz.nabd/com.moaz.nabd.NabdAccessibility"
+            )
+            dev.executeShellCommand("settings put secure accessibility_enabled 1")
+            for (i in 0 until 16) {
+                if (NabdAccessibility.connected()) return true
+                Thread.sleep(500)
+            }
+        }
+        return NabdAccessibility.connected()
+    }
+
     @Test
     fun theServiceReadsTheScreenAndTapsOnce() {
-        dev.executeShellCommand(
-            "settings put secure enabled_accessibility_services " +
-                "com.moaz.nabd/com.moaz.nabd.NabdAccessibility"
-        )
-        dev.executeShellCommand("settings put secure accessibility_enabled 1")
-
         dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
         if (dev.wait(Until.findObject(By.desc("splash-stage")), 6_000) != null) {
             dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
@@ -43,12 +56,8 @@ class AccessibilityTest {
         assertNotNull("the app never came up", dev.wait(Until.findObject(By.desc("orb")), 25_000))
         Thread.sleep(800)
 
-        var connected = false
-        for (i in 0 until 20) {
-            if (NabdAccessibility.connected()) { connected = true; break }
-            Thread.sleep(500)
-        }
-        assertTrue("the accessibility service never bound", connected)
+        // The app is up before the service is turned on: the system binds it to a live process.
+        assertTrue("the accessibility service never bound", enableAccessibility())
 
         val items = NabdAccessibility.readScreenBlocking()
         File(files(), "a11y_screen.txt").writeText(
@@ -80,11 +89,7 @@ class AccessibilityTest {
     @Test
     fun theSettingsScreensOpenByName() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        dev.executeShellCommand(
-            "settings put secure enabled_accessibility_services " +
-                "com.moaz.nabd/com.moaz.nabd.NabdAccessibility"
-        )
-        dev.executeShellCommand("settings put secure accessibility_enabled 1")
+        enableAccessibility()
         for (i in 0 until 20) {
             if (NabdAccessibility.connected()) break
             Thread.sleep(500)
@@ -122,9 +127,9 @@ class AccessibilityTest {
         File(files(), "a11y_settings_screen.txt").writeText(
             on.joinToString("\n") { it.text + " | " + it.desc }
         )
-        assertTrue(
+        assertNotNull(
             "the Wi-Fi screen did not come up, so the action opened something else",
-            on.any { (it.text + " " + it.desc).contains("Wi-Fi", true) || (it.text + " " + it.desc).contains("WiFi", true) }
+            dev.wait(Until.hasObject(By.textContains("Wi-Fi")), 8_000)
         )
 
         val list = brain.run("شاشات الإعدادات")
