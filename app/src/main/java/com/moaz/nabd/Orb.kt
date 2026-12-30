@@ -239,8 +239,14 @@ class OrbMotion {
         val ease = 1f - (1f - t) * (1f - t)
         // Gold means «it can hear you». With the microphone closed it wears grey and the rings
         // stop, because a deaf orb that looks awake is the lie he complained about.
-        val target = if (muted) HaloOff else m.halo
-        val was = if (muted) HaloOff else prev.halo
+        //
+        // Grey only where hearing is the point: idle, listening, hearing. While it is thinking,
+        // speaking or showing a result the microphone is not meant to be open anyway, so greying
+        // it there would say «deaf» over a green tick, which is the same kind of lie the other way
+        // round. The words follow the same rule (`statusLine`, `bubble`), so face and text agree.
+        val deaf = muted && s.micLive
+        val target = if (deaf) HaloOff else m.halo
+        val was = if (deaf) HaloOff else prev.halo
         val b = beat(clock, m.beat)
         val amp = when (m.beat) {
             Beat.HEART -> 0.052f * b
@@ -261,7 +267,7 @@ class OrbMotion {
             state = s,
             beat = b,
             scale = if (pressed) 0.92f else 1f + amp,
-            glow = min(1f, m.glow + glowAdd) * (if (muted) 0.55f else 1f),
+            glow = min(1f, m.glow + glowAdd) * (if (deaf) 0.55f else 1f),
             arcAngle = arcAngle + extra,
             arcOp = m.arcOp,
             rib = m.rib,
@@ -270,10 +276,10 @@ class OrbMotion {
             tint = m.tint,
             clock = clock,
             halo = mix(was, target, ease),
-            ripplePhase = if (m.ripple == Ripple.NONE || muted) 0f else (clock % m.ripple.periodMs) / m.ripple.periodMs,
-            rippleRings = if (muted) 0 else m.ripple.rings,
-            rippleAlpha = if (muted) 0f else m.ripple.alpha,
-            muted = muted,
+            ripplePhase = if (m.ripple == Ripple.NONE || deaf) 0f else (clock % m.ripple.periodMs) / m.ripple.periodMs,
+            rippleRings = if (deaf) 0 else m.ripple.rings,
+            rippleAlpha = if (deaf) 0f else m.ripple.alpha,
+            muted = deaf,
             // A tick that appears is an event; a tick that was always there is a screenshot.
             markProgress = when {
                 !settled -> 1f
