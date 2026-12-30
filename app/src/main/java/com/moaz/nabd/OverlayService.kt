@@ -56,6 +56,12 @@ class OverlayService : Service() {
         @Volatile var listenForWakeWord = true
 
         const val ACTION_STOP = "com.moaz.nabd.OVERLAY_STOP"
+
+        /** The gap between two listening sessions, and the ceiling the backoff may reach. */
+        private const val GAP_MS = 700L
+        private const val MAX_GAP_MS = 8_000L
+        private const val PAUSE_AFTER = 8
+        private const val PAUSE_MS = 20_000L
         private const val NOTIF_ID = 79
         private const val CHANNEL = "nabd_orb"
 
@@ -94,7 +100,9 @@ class OverlayService : Service() {
 
     private var rec: SpeechRecognizer? = null
     private var phase = Phase.WAKE
-    private var failures = 0
+    private var misses = 0
+    private var pending: Runnable? = null
+    private var lastNotified = ""
     private var stopping = false
     private var orbState = OrbState.IDLE
 
@@ -122,12 +130,20 @@ class OverlayService : Service() {
         if (listenForWakeWord) main.post { listen() }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    /**
+     * Not sticky on purpose. If the system restarted a sticky service it would come back with no
+     * overlay and no business being awake, and on Android 14 a microphone foreground service
+     * started from the background is refused, which with START_STICKY becomes a restart loop.
+     */
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
 
     override fun onDestroy() {
         stopping = true
         running = false
         active = null
+        pending?.let { main.removeCallbacks(it) }
+        pending = null
+        runCatching { rec?.cancel() }
         runCatching { rec?.destroy() }
         rec = null
         runCatching { speaker.shutdown() }
@@ -191,91 +207,127 @@ class OverlayService : Service() {
 
     // ---- listening ----------------------------------------------------------
 
-    private fun listen() {
+    /**
+     * One session at a time, and never in a hurry. The first version restarted the recogniser
+     * the instant it reported an error, so a device that answers "no match" immediately produced
+     * a microphone opening and closing several times a second, and the main thread never got a
+     * breath. Now: a single pending restart, a real gap between sessions, backoff that grows, and
+     * a pause when the recogniser keeps refusing.
+     */
+    private fun scheduleListen(afterMs: Long) {
         if (stopping) return
+        pending?.let { main.removeCallbacks(it) }
+        val task = Runnable {
+            pending = null
+            listen()
+        }
+        pending = task
+        main.postDelayed(task, afterMs)
+    }
+
+    private fun listen() {
+        if (stopping || phase == Phase.WORK) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             setOrb(OrbState.ERROR)
             notify("التعرف على الكلام مش متاح على الجهاز")
             return
         }
-        val r = rec ?: SpeechRecognizer.createSpeechRecognizer(this).also { rec = it }
-        val wantWake = phase == Phase.WAKE
-        r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) { failures = 0 }
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(v: Float) {}
-            override fun onBufferReceived(b: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onEvent(e: Int, p: Bundle?) {}
-
-            override fun onPartialResults(p: Bundle?) {
-                val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (wantWake && WakeWord.matches(t)) {
-                    val cmd = WakeWord.command(t)
-                    if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
-                }
-            }
-
-            override fun onResults(p: Bundle?) {
-                val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                if (wantWake) {
-                    if (WakeWord.matches(t)) {
-                        val cmd = WakeWord.command(t)
-                        if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
-                    } else {
-                        restart(280)
-                    }
-                } else if (t.isBlank()) {
-                    backToWaiting(900)
-                } else {
-                    runCommand(t)
-                }
-            }
-
-            override fun onError(error: Int) {
-                if (stopping) return
-                when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                        restart(if (wantWake) 260 else 900)
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                        setOrb(OrbState.ERROR)
-                        notify("محتاج إذن الميكروفون للدايرة")
-                    }
-                    else -> {
-                        failures++
-                        restart(if (failures > 6) 8000 else 500L * failures)
-                    }
-                }
-            }
-        })
+        val r = rec ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            rec = it
+            it.setRecognitionListener(recognizerListener)
+        }
+        // Close the previous session before opening the next one; a busy recogniser is what
+        // turned one error into a loop.
+        runCatching { r.cancel() }
         runCatching { r.startListening(Listener.intent(this)) }
     }
 
-    private fun restart(afterMs: Long) {
-        if (stopping) return
-        main.postDelayed({ listen() }, afterMs)
+    private val recognizerListener = object : RecognitionListener {
+        override fun onReadyForSpeech(p: Bundle?) { misses = 0 }
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(v: Float) {}
+        override fun onBufferReceived(b: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(e: Int, p: Bundle?) {}
+
+        override fun onPartialResults(p: Bundle?) {
+            if (phase != Phase.WAKE) return
+            val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            if (WakeWord.matches(t)) {
+                val cmd = WakeWord.command(t)
+                if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
+            }
+        }
+
+        override fun onResults(p: Bundle?) {
+            misses = 0
+            val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            when {
+                phase == Phase.WAKE && WakeWord.matches(t) -> {
+                    val cmd = WakeWord.command(t)
+                    if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
+                }
+                phase == Phase.WAKE -> scheduleListen(GAP_MS)
+                t.isBlank() -> backToWaiting(GAP_MS)
+                else -> runCommand(t)
+            }
+        }
+
+        override fun onError(error: Int) {
+            if (stopping) return
+            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                setOrb(OrbState.ERROR)
+                notify("محتاج إذن الميكروفون للدايرة")
+                return
+            }
+            misses++
+            if (misses >= PAUSE_AFTER) {
+                // The recogniser keeps refusing: stop opening the microphone for a while instead
+                // of hammering it, and let him tap the orb when he wants it.
+                misses = 0
+                setOrb(OrbState.IDLE)
+                notify("قول «يا نبض» أو دوس على الدائرة")
+                scheduleListen(PAUSE_MS)
+                return
+            }
+            val wait = when (error) {
+                // A busy or broken session needs a new recogniser, not a faster retry.
+                SpeechRecognizer.ERROR_CLIENT -> {
+                    runCatching { rec?.destroy() }
+                    rec = null
+                    GAP_MS
+                }
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> GAP_MS * 2
+                else -> (GAP_MS shl misses.coerceAtMost(4)).coerceAtMost(MAX_GAP_MS)
+            }
+            scheduleListen(wait)
+        }
     }
 
     private fun wakeUp() {
+        if (phase == Phase.WORK) return
         // A new command always wins: whatever is being said stops, the mic opens.
         runCatching { speaker.stop() }
         phase = Phase.COMMAND
         setOrb(OrbState.LISTENING)
         notify("سامعك… قول أمرك")
-        restart(0)
+        scheduleListen(GAP_MS)
     }
 
     private fun backToWaiting(afterMs: Long) {
         phase = Phase.WAKE
         setOrb(OrbState.IDLE)
         notify("قول «يا نبض» أو دوس على الدائرة")
-        restart(afterMs)
+        scheduleListen(afterMs)
     }
 
     private fun runCommand(text: String) {
+        if (phase == Phase.WORK) return
         runCatching { speaker.stop() }
         phase = Phase.WORK
         // The mic goes quiet while the voice speaks, so it never hears نَبْض's own answer.
+        pending?.let { main.removeCallbacks(it) }
+        pending = null
         runCatching { rec?.cancel() }
         setOrb(OrbState.THINKING)
         scope.launch {
@@ -297,7 +349,7 @@ class OverlayService : Service() {
                 }
             }
             speaker.speak(spoken) {
-                main.postDelayed({ backToWaiting(0) }, 450)
+                main.postDelayed({ if (!stopping) backToWaiting(GAP_MS) }, GAP_MS)
             }
         }
     }
@@ -368,11 +420,16 @@ class OverlayService : Service() {
             }
             true
         } catch (e: Exception) {
+            // Refused (no microphone while in the background, or a missing permission): go quiet
+            // rather than let the system restart us in a loop.
+            runCatching { stopForeground(true) }
             false
         }
     }
 
     private fun notify(text: String) {
+        if (text == lastNotified) return
+        lastNotified = text
         runCatching {
             getSystemService(NotificationManager::class.java)?.notify(NOTIF_ID, buildNotification(text))
         }
