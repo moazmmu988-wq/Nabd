@@ -24,6 +24,9 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.graphics.drawable.GradientDrawable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
@@ -62,6 +65,7 @@ class OverlayService : Service() {
         private const val MAX_GAP_MS = 8_000L
         private const val PAUSE_AFTER = 8
         private const val PAUSE_MS = 20_000L
+        private const val BUBBLE_MS = 7_000L
         private const val NOTIF_ID = 79
         private const val CHANNEL = "nabd_orb"
 
@@ -96,6 +100,7 @@ class OverlayService : Service() {
 
     private var wm: WindowManager? = null
     private var orb: OrbView? = null
+    private var say: TextView? = null
     private var params: WindowManager.LayoutParams? = null
 
     private var rec: SpeechRecognizer? = null
@@ -147,8 +152,9 @@ class OverlayService : Service() {
         runCatching { rec?.destroy() }
         rec = null
         runCatching { speaker.shutdown() }
-        runCatching { orb?.let { wm?.removeView(it) } }
+        runCatching { orb?.parent?.let { parent -> wm?.removeView(parent as View) } }
         orb = null
+        say = null
         scope.cancel()
         super.onDestroy()
     }
@@ -162,8 +168,8 @@ class OverlayService : Service() {
         wm = manager
         val size = dp(124)
         val lp = WindowManager.LayoutParams(
-            size,
-            size,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else
@@ -179,19 +185,66 @@ class OverlayService : Service() {
         lp.y = statusBarHeight() + dp(18)
         params = lp
 
-        val view = OrbView(this)
-        view.onTap = {
-            if (phase == Phase.WAKE) wakeUp()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
+
+        val view = OrbView(this)
+        view.onTap = { if (phase == Phase.WAKE) wakeUp() }
         view.onLongPress = { stopSelf() }
         view.onDrag = { dx, dy ->
             lp.x += dx.toInt()
             lp.y += dy.toInt()
-            runCatching { manager.updateViewLayout(view, lp) }
+            runCatching { manager.updateViewLayout(row, lp) }
         }
         view.contentDescription = "overlay-orb:" + orbState.name
+        row.addView(view, LinearLayout.LayoutParams(size, size))
+
+        val bubble = TextView(this).apply {
+            visibility = View.GONE
+            alpha = 0f
+            setTextColor(0xFFF5F1E8.toInt())
+            textSize = 13f
+            maxWidth = dp(210)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(0xF214161EU.toInt())
+                setStroke(dp(1), 0x66E5C27AU.toInt())
+            }
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            gravity = Gravity.START
+        }
+        row.addView(bubble, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(2) })
+
         orb = view
-        runCatching { manager.addView(view, lp) }
+        say = bubble
+        runCatching { manager.addView(row, lp) }
+    }
+
+    /** The answer, in words, beside the orb; it fades a few seconds after it appears. */
+    private fun showBubble(text: String) {
+        val b = say ?: return
+        main.removeCallbacks(hideBubble)
+        b.animate().cancel()
+        b.text = text
+        b.visibility = View.VISIBLE
+        b.alpha = 0f
+        b.animate().alpha(1f).setDuration(180).start()
+        main.postDelayed(hideBubble, BUBBLE_MS)
+    }
+
+    private val hideBubble = Runnable {
+        val b = say ?: return@Runnable
+        b.animate().cancel()
+        b.animate().alpha(0f).setDuration(400).withEndAction {
+            if (b.alpha == 0f) b.visibility = View.GONE
+        }.start()
     }
 
     private fun statusBarHeight(): Int {
@@ -268,7 +321,9 @@ class OverlayService : Service() {
                     if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
                 }
                 phase == Phase.WAKE -> scheduleListen(GAP_MS)
-                t.isBlank() -> backToWaiting(GAP_MS)
+                // After the wake word the next thing said is the command, but a stray syllable
+                // is not: it goes back to waiting instead of answering noise.
+                t.trim().length < 3 -> backToWaiting(GAP_MS)
                 else -> runCommand(t)
             }
         }
@@ -310,6 +365,7 @@ class OverlayService : Service() {
         runCatching { speaker.stop() }
         phase = Phase.COMMAND
         setOrb(OrbState.LISTENING)
+        showBubble("سامعك…")
         notify("سامعك… قول أمرك")
         scheduleListen(GAP_MS)
     }
@@ -335,16 +391,19 @@ class OverlayService : Service() {
             var spoken = res.detail
             if (res.ok) {
                 setOrb(OrbState.SUCCESS)
+                showBubble(res.title + "\n" + res.detail)
                 notify(res.title + ": " + res.detail)
             } else {
                 val reply = withContext(Dispatchers.IO) { ask(text) }
                 if (!reply.isNullOrBlank()) {
                     spoken = reply
                     setOrb(OrbState.SUCCESS)
+                    showBubble(reply)
                     notify(reply)
                 } else {
                     spoken = "مش فاهم الأمر ده يا معاذ"
                     setOrb(OrbState.ERROR)
+                    showBubble(spoken)
                     notify(spoken)
                 }
             }
