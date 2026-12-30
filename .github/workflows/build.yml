@@ -103,32 +103,32 @@ jobs:
             adb shell appops set com.moaz.nabd SYSTEM_ALERT_WINDOW allow
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
-            adb shell am instrument -w -e class com.moaz.nabd.OrbTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_orb.txt 2>&1 || true
+            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.OrbTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_orb.txt 2>&1 || true
             cat t_orb.txt
             grep -q "OK (" t_orb.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
-            adb shell am instrument -w -e class com.moaz.nabd.SplashTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_splash.txt 2>&1 || true
+            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.SplashTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_splash.txt 2>&1 || true
             cat t_splash.txt
             grep -q "OK (" t_splash.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
-            adb shell am instrument -w -e class com.moaz.nabd.GeminiLiveTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_gemini.txt 2>&1 || true
+            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.GeminiLiveTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_gemini.txt 2>&1 || true
             cat t_gemini.txt
             grep -q "OK (" t_gemini.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
-            adb shell am instrument -w -e class com.moaz.nabd.FlowTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_flow.txt 2>&1 || true
+            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.FlowTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_flow.txt 2>&1 || true
             cat t_flow.txt
             grep -q "OK (" t_flow.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
-            adb shell am instrument -w -e class com.moaz.nabd.VoiceTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_voice.txt 2>&1 || true
+            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.VoiceTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_voice.txt 2>&1 || true
             cat t_voice.txt
             grep -q "OK (" t_voice.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
-            adb shell am instrument -w -e class com.moaz.nabd.OverlayTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_overlay.txt 2>&1 || true
+            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.OverlayTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_overlay.txt 2>&1 || true
             cat t_overlay.txt
             grep -q "OK (" t_overlay.txt || touch FAILED
             mkdir -p shots
