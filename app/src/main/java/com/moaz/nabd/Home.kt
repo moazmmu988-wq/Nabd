@@ -386,7 +386,9 @@ fun HomeTab(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
         Spacer(Modifier.height(12.dp))
-        if (result != null) ResultCard(result, onUndo)
+        // Nothing from the last command stays on screen while a new one is running: the card is
+        // the answer to what he just asked, so it appears when there is an answer again.
+        if (result != null && !orbState.inFlight) ResultCard(result, onUndo)
         CommandPill(onCommand)
         ChipRow(onCommand)
         KpiRow(store)

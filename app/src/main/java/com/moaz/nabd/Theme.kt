@@ -35,6 +35,22 @@ val Success = Color(0xFF3CB88A)
 val Danger = Color(0xFFD46464)
 val Amber = Color(0xFFE0A458)
 
+// ---- The orb's halo, one family per state -----------------------------------
+// The halo is the largest thing on screen, so it carries the state: dim gold asleep, warm gold
+// listening, hotter while it hears him, amber thinking, blue touching the screen, cream speaking,
+// green done, red failed.
+val HaloDim = Color(0xFF9A7B44)
+val HaloGold = Color(0xFFFFDE9E)
+val HaloWarm = Color(0xFFFFF1CE)
+val HaloAmber = Color(0xFFE8B87A)
+val HaloBlue = Color(0xFF9CC2E6)
+val HaloCream = Color(0xFFF2E8D4)
+val HaloGreen = Color(0xFF8CD696)
+val HaloRed = Color(0xFFE87050)
+
+/** Working the screen has its own colour, so «acting» never reads as «thinking». */
+val ActionBlue = Color(0xFF9CC2E6)
+
 val goldButtonBrush = Brush.linearGradient(listOf(GoldDeep, Gold, GoldLight, GoldMid))
 val goldTextBrush = Brush.linearGradient(listOf(GoldLight, Gold, GoldMid))
 
