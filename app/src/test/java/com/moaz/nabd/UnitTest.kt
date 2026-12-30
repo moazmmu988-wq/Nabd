@@ -62,6 +62,16 @@ class UnitTest {
     }
 
     @Test
+    fun aReplyIsSaidInWordsNotDigits() {
+        assertEquals("مصروف مية وخمسين ج.م", Speech.spoken("مصروف 150 ج.م"))
+        assertEquals("مية وخمسين", Speech.words(150))
+        assertEquals("تلتمية وسبعة", Speech.words(307))
+        assertEquals("ألفين وخمسمية", Speech.words(2500))
+        assertEquals("بكرة الساعة تسعة", Speech.spoken("بكرة الساعة 9"))
+        assertEquals("مفيش أرقام هنا", Speech.spoken("مفيش أرقام هنا"))
+    }
+
+    @Test
     fun modelChoicePrefersFlashLite() {
         val models = listOf("gemini-pro-latest", "gemini-3.5-flash", "gemini-3.5-flash-lite")
         assertEquals("gemini-3.5-flash-lite", Gemini.chooseModel(models))

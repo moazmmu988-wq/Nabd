@@ -289,7 +289,7 @@ object GeminiTts {
      */
     fun synth(ctx: Context, key: String, text: String, voice: String = VOICES.first()): Audio {
         val model = resolveModel(ctx, key)
-        val instruction = "اقرأ الكلام ده بصوت راجل مصري عميق وخشن، ببطء طبيعي وثقة، من غير مبالغة:\n"
+        val instruction = "اقرأ الكلام ده بصوت راجل مصري عميق وخشن، بتمهل وبطء طبيعي وثقة، من غير مبالغة:\n"
         val body = org.json.JSONObject()
             .put(
                 "contents",

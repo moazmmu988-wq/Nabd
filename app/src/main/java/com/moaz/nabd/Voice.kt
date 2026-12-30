@@ -268,7 +268,7 @@ class Speaker(private val ctx: Context) {
                 }
                 ttsReady = r != null && r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED
                 t.setPitch(DEEP_PITCH)
-                t.setSpeechRate(0.94f)
+                t.setSpeechRate(0.90f)
                 runCatching { t.voices?.let { vs -> pickDeepest(vs)?.let { t.voice = it } } }
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
@@ -288,9 +288,10 @@ class Speaker(private val ctx: Context) {
         return pool.maxByOrNull { it.quality }
     }
 
-    fun speak(text: String, onDone: (() -> Unit)? = null) {
+    fun speak(rawText: String, onDone: (() -> Unit)? = null) {
         // Switched off means silent, and the caller's next step still runs immediately.
-        if (text.isBlank() || !VoicePrefs.enabled(app)) { onDone?.invoke(); return }
+        if (rawText.isBlank() || !VoicePrefs.enabled(app)) { onDone?.invoke(); return }
+        val text = Speech.spoken(rawText)
         val id = ++generation
         stopPlayback()
         busy.set(true)
@@ -325,7 +326,7 @@ class Speaker(private val ctx: Context) {
         }
         lastSource = "device"
         t.setPitch(DEEP_PITCH)
-        t.setSpeechRate(0.94f)
+        t.setSpeechRate(0.90f)
         pendingDone = onDone
         val ok = runCatching {
             t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nabd-$id")
@@ -364,6 +365,6 @@ class Speaker(private val ctx: Context) {
 
     companion object {
         /** Deeper and heavier than the engine's default; that default is what sounded light. */
-        const val DEEP_PITCH = 0.72f
+        const val DEEP_PITCH = 0.68f
     }
 }
