@@ -164,6 +164,7 @@ fun NabdRoot() {
     var replay by remember { mutableIntStateOf(0) }
     var ready by remember { mutableStateOf(false) }
     var overlayOn by remember { mutableStateOf(OverlayService.isRunning()) }
+    var voiceOn by remember { mutableStateOf(VoicePrefs.enabled(ctx)) }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -244,6 +245,7 @@ fun NabdRoot() {
                     status = session.status,
                     result = session.result,
                     overlayOn = overlayOn,
+                    voiceOn = voiceOn,
                     onOrbTap = onOrbTap,
                     onCommand = { session.handle(it) },
                     onUndo = { session.undo() },
@@ -251,7 +253,12 @@ fun NabdRoot() {
                         splashDone = false
                         replay++
                     },
-                    onToggleOverlay = onToggleOverlay
+                    onToggleOverlay = onToggleOverlay,
+                    onToggleVoice = {
+                        voiceOn = !voiceOn
+                        VoicePrefs.set(ctx, voiceOn)
+                        if (!voiceOn) speaker.stop()
+                    }
                 )
                 1 -> ExpensesTab(store)
                 else -> AgendaTab(store)

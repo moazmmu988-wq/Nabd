@@ -253,6 +253,8 @@ class OverlayService : Service() {
     }
 
     private fun wakeUp() {
+        // A new command always wins: whatever is being said stops, the mic opens.
+        runCatching { speaker.stop() }
         phase = Phase.COMMAND
         setOrb(OrbState.LISTENING)
         notify("سامعك… قول أمرك")
@@ -267,7 +269,10 @@ class OverlayService : Service() {
     }
 
     private fun runCommand(text: String) {
+        runCatching { speaker.stop() }
         phase = Phase.WORK
+        // The mic goes quiet while the voice speaks, so it never hears نَبْض's own answer.
+        runCatching { rec?.cancel() }
         setOrb(OrbState.THINKING)
         scope.launch {
             val res = withContext(Dispatchers.IO) { brain.run(text) }

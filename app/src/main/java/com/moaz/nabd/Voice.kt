@@ -145,6 +145,22 @@ object PcmPlayer {
     }
 }
 
+/**
+ * What he can switch off. The spoken reply is the one thing that could get in the way of a
+ * command, so it is his to turn off, and the command path never depends on it.
+ */
+object VoicePrefs {
+    private const val PREFS = "nabd"
+    private const val KEY = "voice_on"
+
+    fun enabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
+
+    fun set(ctx: Context, on: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+    }
+}
+
 /** Egyptian Arabic speech recognition, the phone's own engine. */
 class Listener(
     private val ctx: Context,
@@ -267,7 +283,8 @@ class Speaker(private val ctx: Context) {
     }
 
     fun speak(text: String, onDone: (() -> Unit)? = null) {
-        if (text.isBlank()) { onDone?.invoke(); return }
+        // Switched off means silent, and the caller's next step still runs immediately.
+        if (text.isBlank() || !VoicePrefs.enabled(app)) { onDone?.invoke(); return }
         val id = ++generation
         stopPlayback()
         busy.set(true)

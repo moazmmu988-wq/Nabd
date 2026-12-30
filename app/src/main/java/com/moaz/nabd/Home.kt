@@ -275,11 +275,13 @@ fun HomeTab(
     status: String,
     result: CommandResult?,
     overlayOn: Boolean = false,
+    voiceOn: Boolean = true,
     onOrbTap: () -> Unit,
     onCommand: (String) -> Unit,
     onUndo: () -> Unit,
     onReplay: () -> Unit,
     onToggleOverlay: () -> Unit = {},
+    onToggleVoice: () -> Unit = {},
     frozenOrbMs: Long? = null
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -302,6 +304,12 @@ fun HomeTab(
                 desc = "overlay-toggle",
                 active = overlayOn,
                 onClick = onToggleOverlay
+            )
+            ActionChip(
+                label = if (voiceOn) "🔊 الرد بالصوت" else "🔇 الصوت مقفول",
+                desc = "voice-toggle",
+                active = voiceOn,
+                onClick = onToggleVoice
             )
         }
 
