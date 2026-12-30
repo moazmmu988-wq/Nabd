@@ -11,6 +11,8 @@ name: verify
 # runner and a normal program everywhere else.
 
 on:
+  push:
+    branches: ['verify/**']
   workflow_dispatch:
     inputs:
       run_id:
