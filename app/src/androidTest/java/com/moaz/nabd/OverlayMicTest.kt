@@ -31,7 +31,7 @@ class OverlayMicTest {
         if (dev.wait(Until.findObject(By.desc("splash-stage")), 6_000) != null) {
             dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
         }
-        assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 25_000))
+        assertNotNull("orb never appeared", dev.wait(Until.findObject(By.descStartsWith("orb")), 25_000))
         Thread.sleep(600)
 
         val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8000)

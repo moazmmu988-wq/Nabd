@@ -415,7 +415,8 @@ private fun py(y: Float, c: Offset, r: Float) = c.y - r * RIB_BOX + y / 100f * 2
 
 /** The comet: transparent for 250 degrees, then it fades up to a solid white-gold tip. */
 private fun DrawScope.drawArcComet(f: OrbFrame, c: Offset, r: Float, k: Float) {
-    val radius = r + 0.35f * k
+    // The preview draws this on the sphere and clips it, so only the inside half shows.
+    val radius = r - 1.15f * k
     val width = 2.3f * k
     val start = f.arcAngle
     val segments = 44

@@ -37,7 +37,7 @@ class OverlayWindowTest {
             assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 20_000))
             dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
         }
-        assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 25_000))
+        assertNotNull("orb never appeared", dev.wait(Until.findObject(By.descStartsWith("orb")), 25_000))
         Thread.sleep(600)
     }
 

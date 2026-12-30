@@ -361,7 +361,7 @@ fun HomeTab(
                 Modifier
                     .size(268.dp)
                     .clickable { onOrbTap() }
-                    .semantics { contentDescription = "orb" }
+                    .semantics { contentDescription = "orb:" + orbState.name }
             ) {
                 NabdOrb(
                     state = orbState,

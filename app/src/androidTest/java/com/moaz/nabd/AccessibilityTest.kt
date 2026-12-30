@@ -53,7 +53,7 @@ class AccessibilityTest {
         if (dev.wait(Until.findObject(By.desc("splash-stage")), 6_000) != null) {
             dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
         }
-        assertNotNull("the app never came up", dev.wait(Until.findObject(By.desc("orb")), 25_000))
+        assertNotNull("the app never came up", dev.wait(Until.findObject(By.descStartsWith("orb")), 25_000))
         Thread.sleep(800)
 
         // The app is up before the service is turned on: the system binds it to a live process.

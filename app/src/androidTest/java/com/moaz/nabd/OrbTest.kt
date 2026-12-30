@@ -28,7 +28,11 @@ class OrbTest {
         )
         Thread.sleep(500)
         if (mode == "orb") {
-            assertNotNull("stage missing", dev.wait(Until.findObject(By.desc("orb")), 6000))
+            // The orb carries its state in its description: a stale screen cannot pass for a new one.
+            assertNotNull(
+                "the $state orb never appeared",
+                dev.wait(Until.findObject(By.desc("orb:" + state)), 8000)
+            )
         } else {
             assertNotNull("screen missing", dev.wait(Until.findObject(By.desc("dock:" + if (tab == "expenses") "المصاريف" else "الأجندة")), 6000))
         }
