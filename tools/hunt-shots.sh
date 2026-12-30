@@ -17,15 +17,35 @@ MAN=shots/manifest.txt
 
 note() { echo "$*" >> "$MAN"; }
 
+# Every frame carries its scroll position, read off the device rather than assumed.
+# "2138px@+0,end:no" = the biggest scrollable is 2138px tall, its first child starts at the
+# container's top (nothing scrolled), and its content does not reach the end. "+300" means the
+# frame was taken 300px down; "end:yes" means it was taken at the bottom.
+note "# scroll: <height>px@<offset>,end:<yes|no> per scrollable container, biggest first."
+note "#         +0 = at the top of that container. +N = scrolled N px. none = nothing scrollable."
+
 shot() { # name [wait seconds]
   sleep "${2:-2}"
   adb exec-out screencap -p > "shots/$1.png" 2>/dev/null || true
-  note "shot  $1"
+  dumpfile "$1"
+  if [ -s "shots/$1.xml" ]; then
+    note "shot  $1  $(python3 tools/hunt-scroll.py "shots/$1.xml" 2>/dev/null || echo 'scroll: no-dump')"
+  else
+    note "shot  $1  scroll: no-dump"
+  fi
 }
 
-dumpfile() { # name: keep the accessibility tree next to the picture
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 0
-  adb exec-out cat /sdcard/ui.xml > "shots/$1.xml" 2>/dev/null || true
+dumpfile() { # name: keep the accessibility tree next to the picture, retried once
+  i=0
+  while [ $i -lt 2 ]; do
+    if adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; then
+      adb exec-out cat /sdcard/ui.xml > "shots/$1.xml" 2>/dev/null || true
+      [ -s "shots/$1.xml" ] && return 0
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  return 0
 }
 
 dumptree() {
