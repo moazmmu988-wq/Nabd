@@ -89,6 +89,7 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
           script: |
+            pull() { mkdir -p shots; timeout 60 adb shell run-as com.moaz.nabd ls files > /tmp/files.txt 2>/dev/null || true; for f in $(tr -d '\r' < /tmp/files.txt); do timeout 30 adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" || true; done; }
             rm -f FAILED
             adb shell settings put global hide_error_dialogs 1
             adb shell settings put global window_animation_scale 1.0
@@ -106,32 +107,41 @@ jobs:
             timeout 600 adb shell am instrument -w -e class com.moaz.nabd.OrbTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_orb.txt 2>&1 || true
             cat t_orb.txt
             grep -q "OK (" t_orb.txt || touch FAILED
+            pull()
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
             timeout 600 adb shell am instrument -w -e class com.moaz.nabd.SplashTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_splash.txt 2>&1 || true
             cat t_splash.txt
             grep -q "OK (" t_splash.txt || touch FAILED
+            pull()
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
             timeout 600 adb shell am instrument -w -e class com.moaz.nabd.GeminiLiveTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_gemini.txt 2>&1 || true
             cat t_gemini.txt
             grep -q "OK (" t_gemini.txt || touch FAILED
+            pull()
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
             timeout 600 adb shell am instrument -w -e class com.moaz.nabd.FlowTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_flow.txt 2>&1 || true
             cat t_flow.txt
             grep -q "OK (" t_flow.txt || touch FAILED
+            pull()
             adb shell am force-stop com.moaz.nabd
             adb shell input keyevent 4
             timeout 600 adb shell am instrument -w -e class com.moaz.nabd.VoiceTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_voice.txt 2>&1 || true
             cat t_voice.txt
             grep -q "OK (" t_voice.txt || touch FAILED
+            pull()
+            adb shell am force-stop com.moaz.nabd || true
+            adb shell input keyevent 4 || true
+            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.OverlayTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_overlay.txt 2>&1 || true
+            cat t_overlay.txt
+            grep -q "OK (" t_overlay.txt || touch FAILED
             mkdir -p shots
             timeout 60 adb shell uiautomator dump /sdcard/ui.xml || true
             timeout 30 adb shell cat /sdcard/ui.xml > shots/ui.xml || true
             timeout 60 adb logcat -d -v time > shots/logcat.txt || true
-            timeout 60 adb shell run-as com.moaz.nabd ls files > /tmp/files.txt || true
-            for f in $(tr -d '\r' < /tmp/files.txt); do timeout 30 adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" || true; done
+            pull()
             ls -l shots
             test ! -f FAILED
       - uses: actions/upload-artifact@v4
@@ -149,57 +159,3 @@ jobs:
           fi
           echo "logcat clean"
 
-  # The floating orb gets an emulator of its own: it is the one proof that can take the whole
-  # device down with it (a microphone foreground service), and it must not cost the other tests.
-  overlay:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: actions/download-artifact@v4
-        with:
-          name: apks
-          path: apks
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Run the floating orb on the emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_5
-          disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
-          script: |
-            adb shell settings put global hide_error_dialogs 1
-            adb shell input keyevent 82
-            sleep 25
-            adb install -r apks/nabd-debug.apk
-            adb install -r apks/nabd-androidTest.apk
-            adb shell pm grant com.moaz.nabd android.permission.RECORD_AUDIO
-            adb shell pm grant com.moaz.nabd android.permission.POST_NOTIFICATIONS || true
-            adb shell appops set com.moaz.nabd SYSTEM_ALERT_WINDOW allow
-            adb shell am force-stop com.moaz.nabd
-            adb shell input keyevent 4
-            timeout 600 adb shell am instrument -w -e class com.moaz.nabd.OverlayTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_overlay.txt 2>&1 || true
-            cat t_overlay.txt
-            mkdir -p shots
-            timeout 60 adb logcat -d -v time > shots/logcat.txt || true
-            timeout 60 adb shell run-as com.moaz.nabd ls files > /tmp/files.txt || true
-            for f in $(tr -d '\r' < /tmp/files.txt); do timeout 30 adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" || true; done
-            ls -l shots
-            grep -q "OK (" t_overlay.txt
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: overlay-shots
-          path: shots/
