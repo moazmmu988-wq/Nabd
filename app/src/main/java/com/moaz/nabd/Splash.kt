@@ -170,6 +170,15 @@ fun DrawScope.drawSplash(tMs: Long, w: Float, h: Float) {
     val coreA = ((p - 0.18f) / 0.35f).coerceIn(0f, 1f)
     val waveA = ((p - 0.36f) / 0.35f).coerceIn(0f, 1f)
 
+    // Something is on screen from the very first frame. The arc and the sphere both began at
+    // zero, so a cold start showed about a second of empty black before anything drew, which
+    // reads as an app that did not open. The seed is gold, small, and gone by the time the
+    // sphere has grown over it.
+    val seedA = (1f - coreA).coerceIn(0f, 1f)
+    if (seedA > 0.02f) {
+        drawCircle(Gold.copy(alpha = 0.9f * seedA), radius = 7f, center = Offset(cx, cy))
+    }
+
     drawCircle(
         brush = Brush.radialGradient(
             0f to Gold.copy(alpha = 0.25f * coreA),

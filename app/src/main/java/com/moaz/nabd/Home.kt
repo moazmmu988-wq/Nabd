@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,13 +38,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,9 +90,13 @@ fun GlassCard(
     modifier: Modifier = Modifier,
     shape: RoundedCornerShape = RoundedCornerShape(16.dp),
     borderColor: Color = GlassBorder,
+    // A card that sits on the page can be glass, because the page behind it is its own. A sheet
+    // over the page cannot: at 85% the words underneath showed through it and the two texts sat
+    // on top of each other, which is what the disclosure and the log looked like.
+    fill: Color = GlassFill,
     content: @Composable () -> Unit
 ) {
-    Box(modifier.clip(shape).background(GlassFill).border(1.dp, borderColor, shape)) {
+    Box(modifier.clip(shape).background(fill).border(1.dp, borderColor, shape)) {
         Box(
             Modifier
                 .matchParentSize()
@@ -235,6 +247,13 @@ data class LogLine(val time: String, val kind: String, val body: String) {
 
 private val COMMAND_KINDS = setOf("تم", "مرفوض", "خطأ")
 
+/**
+ * What a sheet is painted with. Not the glass the cards use: a sheet sits over the page, and at
+ * 85% the page's own words showed through it, so «مش دلوقتي» was drawn on top of a sentence from
+ * the screen behind. A sheet that covers the page has to be able to cover it.
+ */
+private val SheetFill = Color(0xFF0C0E13)
+
 /** Newest first, the way `NabdLog` keeps them. Nothing here leaves the phone. */
 fun readLog(ctx: android.content.Context, limit: Int = 60): List<LogLine> =
     NabdLog.recent(ctx).take(limit).map { line ->
@@ -296,7 +315,7 @@ fun RecentCommands(commands: List<LogLine>, onRepeat: (String) -> Unit) {
 @Composable
 fun LogSheet(onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {
-        GlassCard(Modifier.fillMaxWidth()) { LogBody(onClose) }
+        GlassCard(Modifier.fillMaxWidth(), fill = SheetFill) { LogBody(onClose) }
     }
 }
 
@@ -310,7 +329,7 @@ fun LogBody(onClose: (() -> Unit)? = null) {
     var bump by remember { mutableStateOf(0) }
     var askClear by remember { mutableStateOf(false) }
     val lines = remember(bump) { readLog(ctx) }
-    Column(Modifier.padding(16.dp)) {
+    Column(Modifier.padding(16.dp).heightIn(max = 560.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -337,15 +356,41 @@ fun LogBody(onClose: (() -> Unit)? = null) {
             style = SmallStyle
         )
         Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
-            for (l in lines) {
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    Box(Modifier.padding(top = 5.dp).size(6.dp).clip(CircleShape).background(l.tone))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(l.kind + " · " + l.time, style = SmallStyle.copy(color = l.tone))
-                        Text(l.body, style = BodyStyle)
+        if (lines.isEmpty()) {
+            // An empty sheet used to be a title, a line of text and «اقفل» floating in the middle
+            // of nothing. It says what it is and what fills it.
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 170.dp).weight(1f, fill = false),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "لسه مفيش حاجة في السجل.\nأول أمر تقوله هيتكتب هنا، ومنه بتشتغل «كررها».",
+                    style = SmallStyle,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+            }
+        } else {
+            // The list takes the room that is left instead of a fixed 340dp, which at a larger
+            // font pushed «اقفل» onto the last line. The fade says there is more below, so a
+            // line cut at the edge reads as a scroll and not as a broken sheet.
+            Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    for (l in lines) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Box(Modifier.padding(top = 5.dp).size(6.dp).clip(CircleShape).background(l.tone))
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(l.kind + " · " + l.time, style = SmallStyle.copy(color = l.tone))
+                                Text(l.body, style = BodyStyle)
+                            }
+                        }
                     }
+                }
+                Box(Modifier.matchParentSize()) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, SheetFill)))
+                    )
                 }
             }
         }
@@ -381,7 +426,14 @@ fun CommandPill(onSubmit: (String) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (text.isEmpty()) {
-                    Text("اكتب أمرك بالمصري… (مصروف / تذكير / تايمر)", style = BodyStyle.copy(color = Placeholder))
+                    // One line, always: at a larger font the placeholder used to wrap and its
+                    // second line was cut by the pill, so he saw «تايمر)» and nothing else.
+                    Text(
+                        "اكتب أمرك بالمصري… (مصروف / تذكير / تايمر)",
+                        style = BodyStyle.copy(color = Placeholder),
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
                 }
                 val submit = {
                     if (text.isNotBlank()) {
@@ -422,7 +474,7 @@ fun CommandPill(onSubmit: (String) -> Unit) {
 @Composable
 fun ControlDisclosure(onEnable: () -> Unit, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {
-        GlassCard(Modifier.fillMaxWidth()) {
+        GlassCard(Modifier.fillMaxWidth(), fill = SheetFill) {
             Column(Modifier.padding(18.dp)) {
                 Text("نبض يقدر يتحكم في الفون", style = ScreenTitleStyle)
                 Spacer(Modifier.height(10.dp))
@@ -466,13 +518,13 @@ fun ActionChip(label: String, desc: String, active: Boolean = false, onClick: ()
 @Composable
 fun PrivacySheet(onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose) {
-        GlassCard(Modifier.fillMaxWidth()) { PrivacyBody(onClose) }
+        GlassCard(Modifier.fillMaxWidth(), fill = SheetFill) { PrivacyBody(onClose) }
     }
 }
 
 @Composable
 fun PrivacyBody(onClose: (() -> Unit)? = null) {
-    Column(Modifier.padding(16.dp)) {
+    Column(Modifier.padding(16.dp).heightIn(max = 600.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -483,7 +535,9 @@ fun PrivacyBody(onClose: (() -> Unit)? = null) {
         }
         Text("نَبْض شغال على تليفونك، والكلام ده كله صريح.", style = SmallStyle)
         Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+        Column(
+            Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())
+        ) {
             PrivacyHeading("اللي بيقراه")
             PrivacyLine("الميكروفون: بيسمع طول ما الدايرة شغالة، أو لما تدوس على الدايرة في التطبيق، وبطّل أول ما تقفلها.")
             PrivacyLine("الشاشة: بيقرا اللي مكتوب عليها وقت ما ينفّذ أمر على تطبيق تاني، عشان يعرف يدوس فين. القراية دي على التليفون ومش بتتبعت.")
@@ -588,17 +642,31 @@ fun FrequentApps(apps: List<String>, onOpen: (String) -> Unit) {
 
 @Composable
 fun ChipRow(onChip: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        for (c in CHIPS) {
+    Box(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            for (c in CHIPS) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(CardDark)
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
+                        .clickable { onChip(c) }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "chip:" + c }
+                ) { Text(c, style = ChipStyle, maxLines = 1) }
+            }
+        }
+        // A chip cut in half at the screen edge reads as a broken row; fading it says the row
+        // goes on, which is the truth.
+        Box(Modifier.matchParentSize()) {
             Box(
-                Modifier.clip(RoundedCornerShape(50)).background(CardDark)
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(50))
-                    .clickable { onChip(c) }.padding(horizontal = 12.dp, vertical = 6.dp)
-                    .semantics { contentDescription = "chip:" + c }
-            ) { Text(c, style = ChipStyle) }
+                Modifier.align(Alignment.CenterEnd).width(44.dp).fillMaxHeight()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, Obsidian)
+                        )
+                    )
+            )
         }
     }
 }
@@ -616,13 +684,30 @@ fun KpiRow(store: Store) {
 private fun Kpi(label: String, value: String, unit: String, unitColor: Color, modifier: Modifier) {
     GlassCard(modifier) {
         Column(Modifier.padding(12.dp)) {
-            Text(label, style = KpiLabelStyle)
+            Text(label, style = KpiLabelStyle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(value, style = KpiValueStyle)
-                Spacer(Modifier.width(3.dp))
-                Text(unit, style = SmallStyle.copy(color = unitColor))
+            // The number and its unit are one Text, not two in a Row. Two Texts wrap apart: the
+            // number broke into «1,252,1» over «25» and the unit left the line entirely, and a
+            // smaller unit aligned by its bottom sits under the number's baseline instead of on
+            // it. One string cannot split, shares one baseline, and steps its size down as the
+            // number grows, so the money is readable inside a third of the screen at any font.
+            val size = when {
+                value.length >= 11 -> 15.sp
+                value.length >= 9 -> 17.sp
+                value.length >= 7 -> 19.sp
+                else -> 22.sp
             }
+            Text(
+                buildAnnotatedString {
+                    append(value)
+                    append(" ")
+                    withStyle(SpanStyle(fontSize = (size.value * 0.60f).sp, color = unitColor)) { append(unit) }
+                },
+                style = KpiValueStyle.copy(fontSize = size),
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -666,7 +751,9 @@ fun HomeTab(
     }
     var showLog by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
+    Column(
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+    ) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text("نَبْض", style = TitleStyle)
@@ -791,10 +878,32 @@ fun HomeTab(
         FrequentApps(frequentApps) { onCommand("افتح " + it) }
         ChipRow(onCommand)
         PrivacyCard { showPrivacy = true }
-        Spacer(Modifier.height(DOCK_CLEARANCE))
+        Spacer(Modifier.height(dockClearance()))
     }
     if (showLog) LogSheet(onClose = { showLog = false })
     if (showPrivacy) PrivacySheet(onClose = { showPrivacy = false })
+}
+
+/**
+ * What a screen with nothing on it looks like. It used to be one line of text and then most of a
+ * screen of black, with nothing to press and no hint of what to do next; the example is the hint,
+ * and it is written the way he talks so it can be said or typed as it stands.
+ */
+@Composable
+private fun EmptyState(title: String, line: String, example: String) {
+    GlassCard(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, style = BodyStyle.copy(fontWeight = FontWeight.SemiBold))
+            Spacer(Modifier.height(6.dp))
+            Text(line, style = SmallStyle)
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.clip(RoundedCornerShape(12.dp)).background(Gold.copy(alpha = 0.10f))
+                    .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) { Text(example, style = BodyStyle.copy(color = Gold)) }
+        }
+    }
 }
 
 @Composable
@@ -835,11 +944,12 @@ fun ExpensesTab(store: Store) {
         }
         Spacer(Modifier.height(12.dp))
         if (store.txs.isEmpty()) {
-            Text(
-                "مفيش مصاريف لسه. اكتب «دفعت ٥٠ جنيه بنزين» أو قولها لنَبْض.",
-                style = SmallStyle,
-                modifier = Modifier.padding(vertical = 14.dp)
+            EmptyState(
+                "لسه مفيش مصاريف",
+                "أول ما تقول مصروف هيتكتب هنا بالسعر والتصنيف، وتقدر ترجع تشوفه في أي وقت.",
+                "«دفعت ٥٠ جنيه بنزين»"
             )
+            Spacer(Modifier.height(12.dp))
         }
         for (t in store.txs) {
             GlassCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -856,11 +966,11 @@ fun ExpensesTab(store: Store) {
                         )
                         Text(t.cat, style = SmallStyle)
                     }
-                    Text("-${t.amount} ج.م", style = LabelStyle.copy(color = Cream))
+                    Text("-${fmt(t.amount)} ج.م", style = LabelStyle.copy(color = Cream))
                 }
             }
         }
-        Spacer(Modifier.height(DOCK_CLEARANCE))
+        Spacer(Modifier.height(dockClearance()))
     }
 }
 
@@ -869,19 +979,30 @@ fun AgendaTab(store: Store) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Spacer(Modifier.height(10.dp))
         Text("الأجندة اليومية", style = ScreenTitleStyle)
-        Text("مهامك وتذكيراتك الدقيقة وملاحظاتك", style = SubStyle)
+        // It promised «وملاحظاتك» and there were no notes: a title is a promise, and this screen
+        // keeps the two it has until there is a third thing to keep.
+        Text("مهامك وتذكيراتك الدقيقة", style = SubStyle)
         Spacer(Modifier.height(14.dp))
         Text("المهام", style = GoldLabelStyle)
         Spacer(Modifier.height(8.dp))
-        if (store.tasks.isEmpty()) Text("مفيش مهام لسه.", style = SmallStyle, modifier = Modifier.padding(bottom = 8.dp))
+        if (store.tasks.isEmpty()) {
+            EmptyState(
+                "مفيش مهام",
+                "أي مهمة تقولها هتتحط هنا وتفضل قدامك لحد ما تقفلها بدوسة.",
+                "«فكرني أدفع الكهربا بكرة»"
+            )
+            Spacer(Modifier.height(12.dp))
+        }
         for (t in store.tasks) {
             GlassCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Row(
                     Modifier.fillMaxWidth().clickable { store.toggleTask(t.id) }.padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    // Top, not centre: a task that wraps to two lines used to leave «عاجل» in the
+                    // middle of the card while its checkbox sat on the first line.
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Top, modifier = Modifier.weight(1f)) {
                         Box(
                             Modifier.size(16.dp).clip(CircleShape)
                                 .background(if (t.done) Success.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f))
@@ -895,14 +1016,28 @@ fun AgendaTab(store: Store) {
                             modifier = Modifier.semantics { contentDescription = "task:" + t.title }
                         )
                     }
-                    if (t.high) Text("عاجل", style = LabelStyle.copy(color = Danger))
+                    if (t.high) {
+                        Text(
+                            "عاجل",
+                            style = LabelStyle.copy(color = Danger),
+                            maxLines = 1,
+                            modifier = Modifier.padding(start = 6.dp, top = 1.dp)
+                        )
+                    }
                 }
             }
         }
         Spacer(Modifier.height(14.dp))
         Text("التذكيرات الدقيقة", style = AmberLabelStyle)
         Spacer(Modifier.height(8.dp))
-        if (store.rems.isEmpty()) Text("مفيش تذكيرات لسه.", style = SmallStyle, modifier = Modifier.padding(bottom = 8.dp))
+        if (store.rems.isEmpty()) {
+            EmptyState(
+                "مفيش تذكيرات",
+                "التذكير بيضرب في وقته ويظهر على الشاشة، حتى لو التطبيق مقفول.",
+                "«نبهني الساعة ٩ الصبح أروح الشغل»"
+            )
+            Spacer(Modifier.height(12.dp))
+        }
         for (r in store.rems) {
             GlassCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                 Column(Modifier.padding(12.dp)) {
@@ -915,24 +1050,32 @@ fun AgendaTab(store: Store) {
                 }
             }
         }
-        Spacer(Modifier.height(DOCK_CLEARANCE))
+        Spacer(Modifier.height(dockClearance()))
     }
 }
 
 /**
- * The room every scrolling page must leave at its bottom for the dock, so the last card clears it
- * when the page is scrolled all the way down.
+ * The room every scrolling page must leave at its bottom for the dock.
  *
- * The dock is a pill of about 44dp with 12dp above and below it: 68dp in all, and the floating
- * circle above that on a phone with a tall navigation bar. This is that plus a margin, and it is
- * one number used by all three tabs: a card added to the end of a page cannot end up sitting
- * behind the dock, because the page does not decide this for itself any more.
+ * It used to be a guess, 110dp, which was right at the normal font and too small at a larger one:
+ * the dock grows with the font and the guess did not, so the last card ended up behind it and at
+ * 1.3 the privacy card could not be reached at all. The dock now reports its own measured height
+ * and every page leaves that much plus a margin. A number the dock measures cannot be out of date.
  */
-val DOCK_CLEARANCE = 110.dp
+private var dockHeightPx by mutableStateOf(0)
+
+@Composable
+fun dockClearance(): androidx.compose.ui.unit.Dp {
+    val measured = with(LocalDensity.current) { dockHeightPx.toDp() }
+    return maxOf(measured + 28.dp, 96.dp)
+}
 
 @Composable
 fun Dock(tab: Int, onTab: (Int) -> Unit) {
     val shape = RoundedCornerShape(50)
+    // While the keyboard is open the dock gets out of the way. It used to sit on top of the input
+    // pill, so he could not see what he was typing or the arrow that sends it.
+    if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) return
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // The page scrolls under the dock, so its cards used to be visible in the gaps around the
         // pill and below it: a card sliced in half by the bar reads as a broken screen. The page
@@ -943,6 +1086,7 @@ fun Dock(tab: Int, onTab: (Int) -> Unit) {
         )
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()
+                .onSizeChanged { dockHeightPx = it.height }
                 .clip(shape).background(DockFill)
                 .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
