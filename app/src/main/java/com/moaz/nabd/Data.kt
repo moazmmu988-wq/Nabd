@@ -145,3 +145,59 @@ class Store(ctx: Context) {
         return runCatching { JSONObject(v) }.getOrNull()
     }
 }
+
+/**
+ * الأسماء اللي بيسمي بيها التطبيقات، محفوظة أول مرة تتعرّف.
+ *
+ * When a spoken name is resolved to an app, the pair is kept. The next time he says it the
+ * answer is immediate and unambiguous, with no fuzzy search over every app on the phone and no
+ * chance of landing on a different app whose name happens to be close.
+ */
+object Aliases {
+    private const val PREFS = "nabd_alias"
+    private const val KEY = "map"
+    private const val MAX = 120
+
+    private fun read(ctx: Context): JSONObject = runCatching {
+        JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}") ?: "{}")
+    }.getOrDefault(JSONObject())
+
+    /** The package he meant last time he said this, if that app is still on the phone. */
+    fun find(ctx: Context, spoken: String): String? {
+        val key = Apps.squash(spoken)
+        if (key.isBlank()) return null
+        return read(ctx).optString(key, "").ifBlank { null }
+    }
+
+    fun remember(ctx: Context, spoken: String, pkg: String) {
+        val key = Apps.squash(spoken)
+        if (key.isBlank() || pkg.isBlank()) return
+        runCatching {
+            val all = read(ctx)
+            if (all.optString(key) == pkg) return
+            all.put(key, pkg)
+            // Keep the map small: the newest names are the ones he still uses.
+            if (all.length() > MAX) {
+                val keys = all.keys().asSequence().toList()
+                for (k in keys.take(all.length() - MAX)) all.remove(k)
+            }
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY, all.toString()).apply()
+        }
+    }
+
+    fun forget(ctx: Context, spoken: String) {
+        val key = Apps.squash(spoken)
+        runCatching {
+            val all = read(ctx)
+            if (!all.has(key)) return
+            all.remove(key)
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY, all.toString()).apply()
+        }
+    }
+
+    fun clear(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, "{}").apply()
+    }
+}

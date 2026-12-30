@@ -41,6 +41,9 @@ object Gemini {
 
     class ApiError(val userMessage: String, val code: Int) : Exception(userMessage)
 
+    private const val CACHE_MAX = 40
+    private const val CACHE_TTL_MS = 10 * 60_000L
+
     // ---- models ----------------------------------------------------------
 
     fun listModels(key: String): List<String> {
@@ -77,8 +80,42 @@ object Gemini {
 
     // ---- generation ------------------------------------------------------
 
+    /**
+     * The last few answers, kept in memory for ten minutes. Asking the same thing twice is a
+     * round trip he pays for with a pause, and the same question in the same minute has the same
+     * answer. Nothing is written to disk: this dies with the process.
+     */
+    private val cache = LinkedHashMap<String, Pair<Long, String>>()
+
+    @Synchronized
+    private fun recall(question: String): String? {
+        val hit = cache[question] ?: return null
+        if (System.currentTimeMillis() - hit.first > CACHE_TTL_MS) {
+            cache.remove(question)
+            return null
+        }
+        return hit.second
+    }
+
+    @Synchronized
+    private fun remember(question: String, answer: String) {
+        cache[question] = System.currentTimeMillis() to answer
+        while (cache.size > CACHE_MAX) {
+            val oldest = cache.keys.firstOrNull() ?: break
+            cache.remove(oldest)
+        }
+    }
+
     /** Sends the recorded WAV (or a text prompt when [wav] is null) and returns the reply text. */
     fun reply(key: String, model: String, wav: ByteArray?, prompt: String? = null): String {
+        val question = if (wav == null) prompt?.trim()?.lowercase() else null
+        if (question != null && question.isNotEmpty()) recall(question)?.let { return it }
+        val answer = generate(key, model, wav, prompt)
+        if (question != null && question.isNotEmpty()) remember(question, answer)
+        return answer
+    }
+
+    private fun generate(key: String, model: String, wav: ByteArray?, prompt: String?): String {
         val fallbacks = ArrayList<String>()
         fallbacks.add(model)
         for (m in listOf("gemini-3.5-flash-lite", "gemini-3.5-flash")) if (m != model) fallbacks.add(m)
@@ -131,7 +168,7 @@ object Gemini {
             )
             .put(
                 "generationConfig",
-                JSONObject().put("temperature", 0.7).put("maxOutputTokens", 512)
+                JSONObject().put("temperature", 0.7).put("maxOutputTokens", 320)
             )
             .toString()
 
@@ -195,8 +232,8 @@ object Gemini {
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(url).openConnection() as HttpURLConnection)
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 60_000
+            conn.connectTimeout = 6_000
+            conn.readTimeout = 25_000
             conn.requestMethod = if (body == null) "GET" else "POST"
             conn.setRequestProperty("x-goog-api-key", key)
             if (body != null) {

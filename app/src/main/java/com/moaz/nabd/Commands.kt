@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import com.moaz.nabd.Egyptian.Kind
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
@@ -184,6 +185,11 @@ class NabdBrain(
     private val timer: TimerController
 ) {
 
+    private companion object {
+        /** How long the screen gets to settle between two steps of one sentence. */
+        const val SETTLE_MS = 700L
+    }
+
     private fun digits(s: String): String = s
         .replace('٠', '0').replace('١', '1').replace('٢', '2').replace('٣', '3').replace('٤', '4')
         .replace('٥', '5').replace('٦', '6').replace('٧', '7').replace('٨', '8').replace('٩', '9')
@@ -203,7 +209,7 @@ class NabdBrain(
      */
     fun run(raw: String): CommandResult {
         val result = try {
-            dispatch(raw)
+            route(raw)
         } catch (t: Throwable) {
             NabdLog.record(ctx, "خطأ", raw + " → " + (t.message ?: t.javaClass.simpleName))
             CommandResult(
@@ -216,7 +222,7 @@ class NabdBrain(
         return result
     }
 
-    private fun dispatch(raw: String): CommandResult {
+    private fun dispatchOne(raw: String): CommandResult {
         val text = digits(raw.trim())
         if (text.isEmpty()) return CommandResult(false, "لم أفهم الأمر بدقة", "اكتب أو قول أمرك تاني", Danger)
 
@@ -499,6 +505,360 @@ class NabdBrain(
             "جرّب: دفعت 150 جنيه قهوة، أو فكرني بكرة الساعة 9",
             Danger, learn = text
         )
+    }
+
+    // ---- one way in -------------------------------------------------------
+
+    /**
+     * A sentence is answered here when it can be, in the order that costs him the least: what it
+     * can say itself, then several things in one breath, then the command layer that was already
+     * there, then the wider reading of what he said, and only after all of that a question —
+     * never a guess, and never a silence.
+     */
+    private fun route(raw: String): CommandResult {
+        val text = digits(raw.trim())
+        if (text.isEmpty()) {
+            return CommandResult(false, "لم أفهم الأمر بدقة", "اكتب أو قول أمرك تاني", Danger)
+        }
+        val knows: (String) -> Boolean = { name -> name.isNotBlank() && Apps.find(ctx, name) != null }
+        val whole = Egyptian.parse(text, knows)
+
+        // 1. Talk that needs nothing but words: no model, no network, no wait.
+        if (whole.spokenOnly) return smallTalk(whole)
+
+        // 2. Three things in one breath: three steps, in his order.
+        if (Egyptian.isMulti(text, knows)) return runPlan(text, knows)
+
+        // 3. Everything the command layer already understood, untouched.
+        val one = dispatchOne(text)
+        if (one.ok) return one
+
+        // 4. The wider reading: more phrasings, half sentences, the same request five ways.
+        if (whole.known) return perform(whole)
+
+        // 5. A command it can see the shape of but not the middle: one clear question.
+        Egyptian.guess(text)?.let { question ->
+            return CommandResult(true, "محتاج أعرف", question, Amber)
+        }
+        return one
+    }
+
+    /**
+     * One sentence, several things to do, in the order he said them. It stops at the first step
+     * that does not land and says which one it was, instead of carrying on as if nothing broke.
+     */
+    private fun runPlan(text: String, knows: (String) -> Boolean): CommandResult {
+        val steps = Egyptian.plan(text, knows)
+        if (steps.isEmpty()) {
+            return CommandResult(false, "لم أفهم الأمر بدقة", "مش قادر أقسم الجملة دي لخطوات.", Danger, learn = text)
+        }
+        val lines = ArrayList<String>()
+        for ((index, step) in steps.withIndex()) {
+            val r = perform(step)
+            lines.add("${index + 1}) ${r.detail}")
+            if (!r.ok) {
+                return CommandResult(
+                    false, "وقفت عند الخطوة ${index + 1}",
+                    lines.joinToString("\n"), Amber
+                )
+            }
+            val settles = step.kind == Egyptian.Kind.OPEN_APP ||
+                step.kind == Egyptian.Kind.OPEN_SCREEN || step.kind == Egyptian.Kind.TAP
+            if (settles && index < steps.lastIndex) runCatching { Thread.sleep(SETTLE_MS) }
+        }
+        val title = if (steps.size == 1) "تم التنفيذ" else "تم التنفيذ • ${steps.size} خطوات"
+        return CommandResult(true, title, lines.joinToString("\n"), Success)
+    }
+
+    /** Everything the wider reading can carry out, one step at a time. */
+    private fun perform(step: Egyptian.Step): CommandResult = when (step.kind) {
+        Egyptian.Kind.HELLO, Egyptian.Kind.THANKS, Egyptian.Kind.WHO_AM_I,
+        Egyptian.Kind.CAPABILITY, Egyptian.Kind.GOODBYE -> smallTalk(step)
+        Egyptian.Kind.OPEN_APP -> openApp(step.target)
+        Egyptian.Kind.OPEN_SCREEN -> openScreen(step.target, step.extra)
+        Egyptian.Kind.TAP -> tapOn(step.target)
+        Egyptian.Kind.TYPE -> typeInto(step.target, step.extra)
+        Egyptian.Kind.SCROLL_DOWN -> onScreen("نزول") { NabdAccessibility.scrollBlocking(true) }
+        Egyptian.Kind.SCROLL_UP -> onScreen("طلوع") { NabdAccessibility.scrollBlocking(false) }
+        Egyptian.Kind.BACK -> onScreen("رجوع") { NabdAccessibility.backBlocking() }
+        Egyptian.Kind.READ_SCREEN -> readScreenNow()
+        Egyptian.Kind.WAIT_FOR -> waitForWords(step.target)
+        Egyptian.Kind.TIMER -> startTimer(step.original)
+        Egyptian.Kind.REMIND -> addReminder(step.original)
+        Egyptian.Kind.EXPENSE -> addExpense(step.original)
+        Egyptian.Kind.TASK -> addTaskNow(step.original)
+        Egyptian.Kind.CALL -> placeCall(step.original)
+        Egyptian.Kind.WHATSAPP -> openWhatsAppNow(step.original)
+        Egyptian.Kind.NOTIFS -> readNotifications()
+        Egyptian.Kind.CLEAR_NOTIFS -> clearNotifications()
+        Egyptian.Kind.DEVICE -> deviceState(step.target)
+        Egyptian.Kind.APPS -> listApps()
+        Egyptian.Kind.SCREENS -> listScreens(step.target)
+        Egyptian.Kind.UNKNOWN -> unknown(step.original)
+    }
+
+    // ---- the steps themselves --------------------------------------------
+
+    /** A question with a pick, never a guess: the nearest names the phone really has. */
+    private fun askWhich(name: String): CommandResult {
+        val want = Apps.squash(name)
+        val near = Apps.all(ctx)
+            .filter { a ->
+                val s = Apps.squash(a.label)
+                want.isNotEmpty() && s.isNotEmpty() &&
+                    (s.startsWith(want.take(2)) || want.startsWith(s.take(2)))
+            }
+            .take(3)
+            .joinToString(" ولا ") { it.label }
+        val detail = if (near.isBlank()) {
+            "مش لاقي تطبيق اسمه «$name». قول الاسم زي ما هو مكتوب على الأيقونة."
+        } else {
+            "مش لاقي «$name». تقصد $near؟"
+        }
+        return CommandResult(true, "محتاج أعرف", detail, Amber)
+    }
+
+    private fun openApp(name: String): CommandResult {
+        if (name.isBlank()) return CommandResult(true, "محتاج أعرف", "أفتح إيه؟ قول «افتح» وبعدها اسم التطبيق.", Amber)
+        val app = Apps.find(ctx, name) ?: return askWhich(name)
+        if (!Apps.open(ctx, app)) {
+            return CommandResult(false, "مقدرتش أفتح", "لقيت ${app.label} بس مش راضي يفتح.", Danger)
+        }
+        return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت ${app.label}", Success)
+    }
+
+    /** «افتح الإعدادات على الواي فاي»: the app, and the screen he wants inside it. */
+    private fun openScreen(appName: String, screen: String): CommandResult {
+        val wanted = screen.ifBlank { appName }
+        if (wanted.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أفتح أنهي شاشة؟ قول مثلاً «الواي فاي».", Amber)
+        }
+        if (appName.isBlank()) {
+            val label = AppKnowledge.openSettingsScreen(ctx, wanted)
+            if (label != null) return CommandResult(true, "تم التنفيذ • شاشة", "فتحت إعدادات $label", Success)
+            return askWhich(wanted)
+        }
+        val app = Apps.find(ctx, appName) ?: return askWhich(appName)
+        val hit = AppKnowledge.openScreen(ctx, app, wanted)
+        if (hit != null) {
+            return CommandResult(true, "تم التنفيذ • شاشة", "فتحت ${app.label} — ${hit.label}", Success)
+        }
+        if (!Apps.open(ctx, app)) {
+            return CommandResult(false, "مقدرتش أفتح", "لقيت ${app.label} بس مش راضي يفتح.", Danger)
+        }
+        if (NabdAccessibility.connected()) {
+            val (tok, msg) = NabdAccessibility.tapBlocking(wanted)
+            if (tok) return CommandResult(true, "تم التنفيذ • شاشة", "فتحت ${app.label} ودوست على «$wanted»", Success)
+            return CommandResult(
+                false, "محتاج خطوة زيادة",
+                "فتحت ${app.label} بس مش لاقي «$wanted» جواه. $msg", Amber
+            )
+        }
+        return CommandResult(
+            true, "تم التنفيذ • تطبيق",
+            "فتحت ${app.label}. شغّل «التحكم في الفون» عشان أدوس على «$wanted» لوحده.", Amber
+        )
+    }
+
+    private fun tapOn(target: String): CommandResult {
+        if (target.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أدوس على إيه؟ قول «دوس على» وبعدها الكلمة اللي على الشاشة.", Amber)
+        }
+        if (!NabdAccessibility.connected()) return controlOff()
+        val (ok, msg) = NabdAccessibility.tapBlocking(target)
+        return CommandResult(ok, if (ok) "تم التنفيذ • دوس" else "مقدرتش أدوس", msg, if (ok) Success else Danger)
+    }
+
+    private fun typeInto(where: String, what: String): CommandResult {
+        if (what.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أكتب إيه؟ قول «اكتب» وبعدها الكلام.", Amber)
+        }
+        if (!NabdAccessibility.connected()) return controlOff()
+        val (ok, msg) = NabdAccessibility.typeTextBlocking(where, what)
+        return CommandResult(ok, if (ok) "تم التنفيذ • كتابة" else "مقدرتش أكتب", msg, if (ok) Success else Danger)
+    }
+
+    /** Scrolling and going back: the same guard, the same answer shape. */
+    private fun onScreen(label: String, action: () -> Pair<Boolean, String>): CommandResult {
+        if (!NabdAccessibility.connected()) return controlOff()
+        val (ok, msg) = action()
+        return CommandResult(
+            ok, if (ok) "تم التنفيذ • $label" else "مقدرتش",
+            msg, if (ok) Success else Danger
+        )
+    }
+
+    private fun controlOff() = CommandResult(
+        false, "محتاج إذن التحكم",
+        "التحكم في الفون مش متشغّل. دوس على «التحكم في الفون» في الرئيسية وشغّله مرة واحدة.", Danger
+    )
+
+    private fun readScreenNow(): CommandResult {
+        if (!NabdAccessibility.connected()) return controlOff()
+        val items = NabdAccessibility.readScreenBlocking()
+        val words = items.mapNotNull { it.text.ifBlank { it.desc } }
+            .filter { it.isNotBlank() }.distinct().take(6)
+        val said = if (words.isEmpty()) "الشاشة مفيهاش كلام" else "على الشاشة: " + words.joinToString("، ")
+        return CommandResult(true, "تم التنفيذ • الشاشة", said, Gold)
+    }
+
+    private fun waitForWords(target: String): CommandResult {
+        if (target.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "أستنى إيه يظهر؟ قول «استنى» وبعدها الكلمة.", Amber)
+        }
+        if (!NabdAccessibility.connected()) return controlOff()
+        val (ok, msg) = NabdAccessibility.waitForBlocking(target, 10_000)
+        return CommandResult(ok, if (ok) "تم التنفيذ • استنى" else "مجاش", msg, if (ok) Success else Amber)
+    }
+
+    // ---- the things he adds up -------------------------------------------
+
+    private fun startTimer(text: String): CommandResult {
+        val secs = parseDuration(text)
+            ?: return CommandResult(
+                true, "محتاج أعرف",
+                "المؤقت كام دقيقة؟ قول مثلاً: تايمر 3 دقايق للشاي.", Amber
+            )
+        val name = if (text.contains("شاي")) "مؤقت الشاي" else "مؤقت نَبْض"
+        timer.start(secs, name)
+        val mins = if (secs % 60 == 0) "${secs / 60} دقائق" else "$secs ثانية"
+        return CommandResult(true, "تم التنفيذ • تايمر", "تم تشغيل مؤقت لمدة $mins", GoldLight)
+    }
+
+    private fun addReminder(text: String): CommandResult {
+        val at = parseWhen(text)
+        val title = cleanReminderTitle(text)
+        val id = store.addRem(title, labelFor(at), at)
+        Reminders.schedule(ctx, id, title, at)
+        return CommandResult(true, "تم التنفيذ • تذكير", "تذكير: $title — ${labelFor(at)}", Amber, undo = {
+            store.delete("rem", id)
+            Reminders.cancel(ctx, id)
+        })
+    }
+
+    private fun addExpense(text: String): CommandResult {
+        val amount = parseAmount(text)
+            ?: return CommandResult(true, "محتاج أعرف", "دفعت كام؟ قول مثلاً: دفعت 50 جنيه بنزين.", Amber)
+        val cat = category(text)
+        val note = text.replace(Regex("دفعت|صرفت|اشتريت|جنيه|ج\\.م|بـ|على|في|\\d+"), " ")
+            .replace(Regex("\\s+"), " ").trim().ifEmpty { cat }
+        val id = store.addTx(amount, note, cat)
+        return CommandResult(true, "تم التنفيذ • مصروف", "مصروف $amount ج.م — $cat", Danger, undo = {
+            store.delete("tx", id)
+        })
+    }
+
+    private fun addTaskNow(text: String): CommandResult {
+        val title = text.replace(Regex("ضيف مهمة|ضيفلي|ضيف|مهمة|عاجل|ضروري|لازم"), " ")
+            .replace(Regex("\\s+"), " ").trim().ifEmpty { text }
+        val high = Regex("عاجل|ضروري").containsMatchIn(text)
+        val id = store.addTask(title, high)
+        return CommandResult(true, "تم التنفيذ • مهمة", "مهمة: $title", Gold, undo = {
+            store.delete("task", id)
+        })
+    }
+
+    private fun placeCall(text: String): CommandResult {
+        val phone = Regex("(\\+?\\d[\\d ]{6,})").find(text)?.groupValues?.get(1)?.replace(" ", "")
+        if (phone == null) {
+            return CommandResult(true, "محتاج أعرف", "أكلّم أنهي رقم؟ قول «اتصل بـ 01…».", Amber)
+        }
+        call(phone)
+        return CommandResult(true, "تم التنفيذ • اتصال", "فاتح الاتصال بـ $phone", Success)
+    }
+
+    private fun openWhatsAppNow(text: String): CommandResult {
+        val number = Regex("(\\+?\\d[\\d ]{6,})").find(text)?.groupValues?.get(1)?.replace(" ", "")
+        return if (openWhatsApp(number)) {
+            CommandResult(true, "تم التنفيذ • واتساب", "فتحت واتساب", Success)
+        } else {
+            CommandResult(false, "لم أفهم الأمر بدقة", "واتساب مش متثبت على الجهاز", Danger)
+        }
+    }
+
+    // ---- the phone's own state -------------------------------------------
+
+    private fun readNotifications(): CommandResult {
+        if (!NabdNotifications.enabled(ctx)) {
+            return CommandResult(
+                false, "محتاج إذن الإشعارات",
+                "دوس على «إشعارات الفون» في الرئيسية وشغّله مرة واحدة، وبعدها أقدر أقولك عندك إيه.",
+                Danger
+            )
+        }
+        val items = NabdNotifications.list(ctx)
+        return CommandResult(true, "تم التنفيذ • إشعارات", NabdNotifications.summary(items), Gold)
+    }
+
+    private fun clearNotifications(): CommandResult {
+        if (!NabdNotifications.enabled(ctx)) {
+            return CommandResult(
+                false, "محتاج إذن الإشعارات",
+                "دوس على «إشعارات الفون» في الرئيسية وشغّله مرة واحدة، وبعدها أقدر أقفلها.",
+                Danger
+            )
+        }
+        val ok = NabdNotifications.clearAll()
+        return CommandResult(
+            ok, if (ok) "تم التنفيذ • إشعارات" else "مقدرتش",
+            if (ok) "قفلت الإشعارات" else "مقدرتش أقفل الإشعارات",
+            if (ok) Success else Danger
+        )
+    }
+
+    private fun deviceState(what: String): CommandResult = when (what) {
+        "بطاريه" -> CommandResult(true, "تم التنفيذ • البطارية", Device.battery(ctx), Gold)
+        "شبكه" -> CommandResult(true, "تم التنفيذ • الشبكة", Device.net(ctx), Gold)
+        "صوت" -> CommandResult(true, "تم التنفيذ • الصوت", Device.volume(ctx), Gold)
+        else -> CommandResult(true, "تم التنفيذ • حالة الفون", Device.state(ctx), Gold)
+    }
+
+    private fun listApps(): CommandResult {
+        val names = Apps.names(ctx)
+        return CommandResult(
+            true, "تم التنفيذ • التطبيقات",
+            "عندك ${names.size} تطبيق: " + names.take(6).joinToString("، "), Gold
+        )
+    }
+
+    private fun listScreens(appName: String): CommandResult {
+        val app = Apps.find(ctx, appName) ?: return askWhich(appName)
+        val list = AppKnowledge.screens(ctx, app)
+        val said = if (list.isEmpty()) {
+            "${app.label} مش بيسمح لأي تطبيق تاني يفتح شاشة جواه على طول."
+        } else {
+            "جوه ${app.label} ${list.size} شاشة: " + list.take(6).joinToString("، ") { it.label }
+        }
+        return CommandResult(true, "تم التنفيذ • شاشات", said, Gold)
+    }
+
+    private fun unknown(text: String): CommandResult {
+        Egyptian.guess(text)?.let { return CommandResult(true, "محتاج أعرف", it, Amber) }
+        return CommandResult(
+            false, "لم أفهم الأمر بدقة",
+            "مش عارف أعمل «$text». قولها بطريقة تانية وأنا أحاول.",
+            Danger, learn = text
+        )
+    }
+
+    /** Greetings and the questions about itself: said here, so they cost no round trip at all. */
+    private fun smallTalk(step: Egyptian.Step): CommandResult {
+        val said = when (step.kind) {
+            Egyptian.Kind.HELLO -> when {
+                step.original.contains("صباح") -> "صباح الفل يا معاذ. أنا سامعك."
+                step.original.contains("مساء") -> "مساء الفل يا معاذ. أنا معاك."
+                step.original.contains("ازيك") -> "أنا تمام، وأنت؟ أنا سامعك."
+                else -> "أهلاً يا معاذ. أنا سامعك."
+            }
+            Egyptian.Kind.THANKS -> "العفو يا معاذ. أي حاجة تانية؟"
+            Egyptian.Kind.WHO_AM_I ->
+                "أنا نَبْض، مساعدك على التليفون. بأسمع أمرك وبعمله على الشاشة."
+            Egyptian.Kind.CAPABILITY ->
+                "بفتح التطبيقات وشاشات الإعدادات، بدوس وأكتب وأنزل الشاشة، بأقرا اللي عليها، " +
+                    "وبأشغّل مؤقتات وتذكيرات وبأسجّل مصاريفك ومهامك. ولو مش عارف حاجة بسألك."
+            else -> "تحت أمرك يا معاذ."
+        }
+        return CommandResult(true, "نَبْض", said, GoldLight)
     }
 
     // ---- parsing ---------------------------------------------------------

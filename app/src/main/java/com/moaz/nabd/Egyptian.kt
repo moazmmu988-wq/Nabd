@@ -1,0 +1,436 @@
+package com.moaz.nabd
+
+/**
+ * فهم الكلام المصري: الجملة الناقصة، والكلمة الغلط، والطلب الواحد بخمس صيغ.
+ *
+ * This file is plain Kotlin on purpose: no Android import, no phone. Everything that decides
+ * *what he asked for* lives here, so it can be tested on a laptop against the sentences he
+ * really says, and so the phone only has to carry out a decision that is already made.
+ *
+ * The answer is a [Step]: what to do, on what, and the words he used. A sentence with three
+ * things in it comes back as three steps, in the order he said them.
+ */
+object Egyptian {
+
+    /** Everything نَبْض can do without asking a model. */
+    enum class Kind {
+        OPEN_APP, OPEN_SCREEN, TAP, TYPE, SCROLL_DOWN, SCROLL_UP, BACK, READ_SCREEN, WAIT_FOR,
+        TIMER, REMIND, EXPENSE, TASK, CALL, WHATSAPP, NOTIFS, CLEAR_NOTIFS,
+        DEVICE, APPS, SCREENS,
+        HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
+        UNKNOWN
+    }
+
+    /**
+     * One thing to do. [target] is the thing acted on («واتساب»، «الواي فاي»، «التالي»),
+     * [extra] the second part when there are two («خانة البحث» → [target], «مرحبا» → [extra]),
+     * [original] the clause exactly as he said it, so nothing is re-typed from a folded copy.
+     */
+    data class Step(
+        val kind: Kind,
+        val target: String = "",
+        val extra: String = "",
+        val original: String = ""
+    ) {
+        val known: Boolean get() = kind != Kind.UNKNOWN
+
+        /** A step answered with words only: no screen, no network. */
+        val spokenOnly: Boolean
+            get() = kind == Kind.HELLO || kind == Kind.THANKS || kind == Kind.WHO_AM_I ||
+                kind == Kind.CAPABILITY || kind == Kind.GOODBYE
+    }
+
+    // ---- folding ---------------------------------------------------------
+
+    private val DIACRITICS = Regex("[\\u064B-\\u065F\\u0670\\u0640\\u06D6-\\u06ED]")
+    private val PUNCT = Regex("[^\\p{L}\\p{N}]+")
+
+    /**
+     * One word, folded: the letters he actually means, whatever the recogniser wrote.
+     * «الإعدادات» «الاعدادات» «اعدادات» fold together, and so do «مؤقت/موقت», «ميعاد/معاد»,
+     * and the ة/ه ending he never pronounces.
+     */
+    fun foldWord(word: String): String {
+        var s = DIACRITICS.replace(word.trim(), "")
+        s = s.replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا').replace('ٱ', 'ا')
+            .replace('ى', 'ي').replace('ة', 'ه').replace('ؤ', 'و').replace('ئ', 'ي')
+            .replace("ء", "")
+        s = PUNCT.replace(s, "")
+        val out = StringBuilder()
+        for (c in s) out.append(if (c in '٠'..'٩') ('0' + (c - '٠')) else c)
+        var folded = out.toString().lowercase()
+        // «الواي فاي» و«واي فاي»، «الإشعارات» و«إشعارات»: the article is never the difference.
+        if (folded.length > 4 && folded.startsWith("ال")) folded = folded.substring(2)
+        return folded
+    }
+
+    /** The whole sentence, folded, for the cases where the words do not matter one by one. */
+    fun fold(s: String): String =
+        s.split(Regex("\\s+")).map { foldWord(it) }.filter { it.isNotEmpty() }.joinToString(" ")
+
+    private fun foldedSet(vararg phrases: String): Set<String> = phrases.map { fold(it) }.toSet()
+
+    /** A clause with both faces kept: the words he said and the words we match on. */
+    class Clause(val original: String) {
+        val raw: List<String> = original.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val f: List<String> = raw.map { foldWord(it) }
+        val n: Int get() = f.size
+        val joined: String get() = f.joinToString(" ")
+
+        fun at(i: Int): String = if (i in f.indices) f[i] else ""
+        fun has(vararg words: String): Boolean = words.any { it in f }
+
+        /** «واي فاي» is two words but one thing, so phrases are matched on the whole clause. */
+        fun hasPhrase(vararg phrases: String): Boolean = phrases.any { joined.contains(it) }
+        fun startsWith(vararg words: String): Boolean = n > 0 && f[0] in words
+        /** «يا نبض» and «صباح الخير» are two words, so the first two are checked together. */
+        fun startsPair(vararg phrases: String): Boolean = n > 1 && (f[0] + " " + f[1]) in phrases
+        fun restFrom(i: Int): String = raw.drop(i).joinToString(" ")
+    }
+
+    // ---- the words he uses ------------------------------------------------
+
+    /** The verb at the front of «افتح …» and its brothers, folded. */
+    private val OPEN_VERBS = setOf(
+        "افتح", "افتحلي", "افتحلى", "افتحه", "افتحها", "فتح", "فتحلي",
+        "شغل", "شغلي", "شغللي", "شغللى", "شغله",
+        "ادخل", "دخل", "دخلني", "دخلنى", "دخله",
+        "روح", "روحلي", "روحي", "وديني", "ودينى", "خدني", "خدنى",
+        "هاتلي", "هاتلى", "هات", "جيب", "جيبلي",
+        "يلا", "تعالي", "تعالى", "انقلني", "انقلنى"
+    )
+
+    /** Verbs that mean «دوس على». */
+    private val TAP_VERBS = setOf(
+        "دوس", "دوسي", "دوسه", "اضغط", "اضغطي", "اضغطه", "المس", "المسي",
+        "اختار", "اختاري", "انقر", "كليك", "اضرب", "علم", "حدد"
+    )
+
+    /** Verbs that mean «اكتب». */
+    private val TYPE_VERBS = setOf(
+        "اكتب", "اكتبي", "اكتبلي", "كتب", "كتبلي", "املا", "املالي", "سجل", "سجلي",
+        "اكتبه", "اكتبها"
+    )
+
+    private val DOWN_WORDS = setOf("انزل", "نزل", "انزلي", "نزلي", "تحت", "سكرول", "اسكرول")
+    private val UP_WORDS = setOf("اطلع", "طلع", "اطلعي", "فوق")
+    private val BACK_WORDS = setOf("ارجع", "رجوع", "ارجعي", "ورا", "لورا", "رجع", "اخرج", "خروج")
+    private val WAIT_WORDS = setOf("استني", "استنى", "استنا", "انتظر", "انتظري")
+
+    private val TIMER_WORDS = setOf("تايمر", "تيمر", "مؤقت", "موقت", "عاير", "عداد")
+    private val REMIND_WORDS = setOf(
+        "فكرني", "فكرنى", "ذكرني", "ذكرنى", "افتكرني", "معاد", "ميعاد", "تذكير", "نبهني", "نبهنى"
+    )
+    private val EXPENSE_WORDS = setOf("دفعت", "صرفت", "اشتريت", "حسبت", "دفع", "صرف", "كلفني", "كلفنى")
+    private val TASK_WORDS = setOf("مهمه", "تاسك", "task")
+    private val TASK_STARTERS = setOf("ضيف", "ضيفلي", "ضيفلى")
+    private val CALL_WORDS = setOf("اتصل", "اتصلي", "كلم", "كلمي", "رن", "اتصال", "اكلم")
+    private val WHATSAPP_WORDS = setOf("واتساب", "واتس", "whatsapp", "وتساب")
+    private val SEND_WORDS = setOf("ابعت", "ابعتها", "رساله", "شات", "كلم", "اتصل")
+    private val DEVICE_WORDS = setOf(
+        "بطاريه", "شحن", "نت", "النت", "انترنت", "وايفاي", "شبكه", "صوت", "مايك"
+    )
+
+    /** «وريني الشاشة» / «الشاشة فيها إيه»: reading, not opening. */
+    private val READ_WORDS = setOf(
+        "اقرا", "اقرالي", "شايف", "شايفه", "وريني", "ورينى", "قوليلي", "قوللى"
+    )
+
+    /** The words he calls a box on the screen. */
+    private val FIELD_WORDS = setOf(
+        "بحث", "خانه", "مربع", "رساله", "شات", "اسم", "رقم", "ايميل", "باسورد",
+        "تعليق", "ملاحظه", "كلمه", "خانة"
+    )
+
+    /** The questions that make a device word a question and not the name of a screen. */
+    private val ASKING = setOf(
+        "كام", "فيه", "عندي", "شغال", "مكتوم", "واطي", "عالي", "حاله", "اخبار",
+        "قد", "ايه", "بكام", "نسبه", "شويه", "لسه", "شغاله", "مقفول"
+    )
+
+    private val GREETING = foldedSet(
+        "السلام عليكم", "سلام عليكم", "صباح الخير", "صباح الفل", "مساء الخير", "مساء الفل",
+        "ازيك", "اهلا", "مرحبا", "هاي", "hello", "hi", "يا نبض", "نبض", "صباحو"
+    )
+    private val THANKS = foldedSet(
+        "شكرا", "تسلم", "تسلمي", "برافو", "تسلم ايدك", "thanks", "thank you", "ميرسي"
+    )
+    private val WHO = foldedSet("انت مين", "مين انت", "اسمك ايه", "انت ايه")
+    private val CAPABILITY = foldedSet(
+        "تقدر تعمل ايه", "بتعرف تعمل ايه", "ممكن تعمل ايه", "ايه قدراتك", "تعمل ايه", "بتعرف ايه"
+    )
+    private val BYE = foldedSet("سلام", "باي", "تصبح على خير", "bye", "goodbye")
+
+    /** The pieces that only glue a sentence together. */
+    private val FILLER = setOf(
+        "لي", "لى", "لو", "بس", "كده", "كدا", "بقي", "بقى", "يا", "من", "على", "علي",
+        "في", "ف", "الى", "الي", "ل", "عن", "مع", "دلوقتي", "الان", "هو", "هي",
+        "تطبيق", "برنامج", "ابل", "app", "عايز", "عاوز", "ممكن", "بينا", "لو سمحت"
+    )
+
+    /** Separators between two things he wants in one breath. */
+    private val SEPARATORS = setOf("و", "وبعدين", "بعدين", "ثم", "كمان", "وبعد", "بعدها")
+
+    // ---- splitting one sentence into the things in it ---------------------
+
+    /**
+     * The sentence cut where he paused or said «و». A «و» inside a word («مية وخمسين»، «ورا»)
+     * is part of that word: it only splits when what follows it is a verb it knows.
+     */
+    fun clauses(sentence: String): List<String> {
+        val tokens = sentence.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        var current = ArrayList<String>()
+        var i = 0
+        fun flush() {
+            if (current.isNotEmpty()) out.add(current.joinToString(" "))
+            current = ArrayList()
+        }
+        while (i < tokens.size) {
+            val t = tokens[i]
+            val ft = foldWord(t)
+            val comma = t.endsWith("،") || t.endsWith(",") || t.endsWith(".") || t.endsWith("؟")
+            if (ft in SEPARATORS) { flush(); i++; continue }
+            if (ft == "بعد" && i + 1 < tokens.size && foldWord(tokens[i + 1]) in setOf("كده", "كدا")) {
+                flush(); i += 2; continue
+            }
+            // «افتح واتساب وروح للفيس»: the «و» is stuck to the verb that follows it.
+            if (ft.length > 2 && ft.startsWith("و") && isVerb(ft.substring(1))) {
+                flush()
+                current.add(t.substring(1))
+                if (comma) flush()
+                i++
+                continue
+            }
+            current.add(t)
+            if (comma) flush()
+            i++
+        }
+        flush()
+        return out
+    }
+
+    /** A word that starts something, used to find the «و» that joins two commands. */
+    fun isVerb(word: String): Boolean = word in OPEN_VERBS || word in TAP_VERBS || word in TYPE_VERBS ||
+        word in DOWN_WORDS || word in UP_WORDS || word in BACK_WORDS || word in WAIT_WORDS ||
+        word in TIMER_WORDS || word in REMIND_WORDS || word in EXPENSE_WORDS || word in TASK_WORDS ||
+        word in CALL_WORDS || word in READ_WORDS || word in TASK_STARTERS
+
+    /** Every known thing in the sentence, in the order he said them. */
+    fun plan(sentence: String, knows: (String) -> Boolean = { false }): List<Step> =
+        clauses(sentence).map { parse(it, knows) }.filter { it.known }
+
+    /**
+     * True when the sentence holds more than one thing to do and every one of them is known,
+     * which is the only case where they run one after another instead of as one command.
+     */
+    fun isMulti(sentence: String, knows: (String) -> Boolean = { false }): Boolean {
+        val parts = clauses(sentence)
+        if (parts.size < 2) return false
+        return parts.all { parse(it, knows).known }
+    }
+
+    // ---- one clause → one thing to do -------------------------------------
+
+    /**
+     * What this clause asks for. [knows] answers «is this a real app name?» so that a bare
+     * «واتساب» opens it while a bare «فرنسا» is left as a question. Never invents a target:
+     * [Kind.UNKNOWN] when the words do not add up to something it can do.
+     */
+    fun parse(clause: String, knows: (String) -> Boolean = { false }): Step {
+        val c = Clause(clause)
+        if (c.n == 0) return Step(Kind.UNKNOWN, original = clause)
+        val joined = c.joined
+
+        // ---- talk that needs no phone and no model ----
+        if (joined in GREETING || c.startsPair(*GREETING.toTypedArray()) || (c.n == 1 && c.f[0] in GREETING)) {
+            return Step(Kind.HELLO, original = clause)
+        }
+        if (joined in THANKS || c.startsPair(*THANKS.toTypedArray()) || (c.n == 1 && c.f[0] in THANKS)) {
+            return Step(Kind.THANKS, original = clause)
+        }
+        if (joined in WHO || (c.n >= 2 && c.f[0] == "انت" && c.f[1] in setOf("مين", "ايه"))) {
+            return Step(Kind.WHO_AM_I, original = clause)
+        }
+        if (joined in CAPABILITY || (c.has("تقدر", "بتعرف", "ممكن") && c.has("تعمل", "اعمل", "بتعمل"))) {
+            return Step(Kind.CAPABILITY, original = clause)
+        }
+        if (c.n == 1 && c.f[0] in BYE) return Step(Kind.GOODBYE, original = clause)
+
+        // ---- his notifications ----
+        if (c.has("اشعارات") || (c.has("جديد") && c.has("فيه", "في", "ايه"))) {
+            val clear = c.has("اقفل", "امسح", "شيل", "مسح", "قفل", "امسحي")
+            return Step(if (clear) Kind.CLEAR_NOTIFS else Kind.NOTIFS, original = clause)
+        }
+
+        // ---- what is on the phone ----
+        if (c.has("كام") && c.has("تطبيق", "تطبيقات", "برنامج")) return Step(Kind.APPS, original = clause)
+        if (c.has("قايمه", "قائمه", "ليسته", "لسته") && c.has("تطبيقات", "تطبيق", "برامج")) {
+            return Step(Kind.APPS, original = clause)
+        }
+        // «شاشات الإعدادات»: the screens inside an app, not a reading of this one.
+        val screensAt = c.f.indexOfFirst { it in setOf("شاشات", "صفحات") }
+        if (screensAt >= 0 && screensAt < c.n - 1 && c.f.drop(screensAt + 1).any { it !in FILLER }) {
+            return Step(Kind.SCREENS, target = tidy(c.restFrom(screensAt + 1)), original = clause)
+        }
+        if (c.has("حاله", "اخبار") && c.has("فون", "تليفون", "جهاز")) {
+            return Step(Kind.DEVICE, target = "كل", original = clause)
+        }
+
+        // ---- reading the screen ----
+        if (c.has(*READ_WORDS.toTypedArray()) || (c.has("شاشه") && c.has("فيها", "ايه", "لي", "اللي")) ||
+            (c.n <= 2 && c.has("شاشه"))
+        ) {
+            return Step(Kind.READ_SCREEN, original = clause)
+        }
+        val waitAt = c.f.indexOfFirst { it in WAIT_WORDS }
+        if (waitAt >= 0) {
+            var from = waitAt + 1
+            while (from < c.n && c.f[from] in setOf("لحد", "لما", "حتى", "على", "ما", "ان")) from++
+            val target = tidy(c.restFrom(from))
+            if (target.isNotBlank()) return Step(Kind.WAIT_FOR, target = target, original = clause)
+        }
+
+        // ---- moving around the screen, before any name that looks like a place ----
+        if (c.startsWith(*BACK_WORDS.toTypedArray()) || (c.startsWith("روح", "ارجع") && c.has(*BACK_WORDS.toTypedArray()))) {
+            return Step(Kind.BACK, original = clause)
+        }
+        if (c.has(*DOWN_WORDS.toTypedArray())) return Step(Kind.SCROLL_DOWN, original = clause)
+        if (c.has(*UP_WORDS.toTypedArray())) return Step(Kind.SCROLL_UP, original = clause)
+
+        // ---- typing and tapping ----
+        if (c.startsWith(*TYPE_VERBS.toTypedArray())) {
+            var from = 1
+            while (from < c.n && c.f[from] in setOf("لي", "لى")) from++
+            val rest = c.restFrom(from)
+            if (rest.isBlank()) return Step(Kind.TYPE, original = clause)
+            // «اكتب في خانة البحث مرحبا»: the box is the part he names as a box.
+            val words = rest.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val head = foldWord(words.firstOrNull().orEmpty())
+            if (head in setOf("في", "ف", "جوه", "داخل") && words.size >= 3) {
+                val after = words.drop(1)
+                var lastField = -1
+                for (i in after.indices) if (foldWord(after[i]) in FIELD_WORDS) lastField = i
+                if (lastField >= 0 && lastField < after.size - 1) {
+                    return Step(
+                        Kind.TYPE,
+                        target = after.take(lastField + 1).joinToString(" "),
+                        extra = after.drop(lastField + 1).joinToString(" "),
+                        original = clause
+                    )
+                }
+                return Step(Kind.TYPE, extra = after.joinToString(" "), original = clause)
+            }
+            return Step(Kind.TYPE, extra = rest, original = clause)
+        }
+        if (c.startsWith(*TAP_VERBS.toTypedArray())) {
+            var from = 1
+            while (from < c.n && c.f[from] in setOf("على", "علي", "ف", "في", "عليه")) from++
+            return Step(Kind.TAP, target = tidy(c.restFrom(from)), original = clause)
+        }
+
+        // ---- the things he adds up ----
+        if (c.has(*TIMER_WORDS.toTypedArray())) return Step(Kind.TIMER, original = clause)
+        if (c.has(*REMIND_WORDS.toTypedArray())) {
+            // «نبهني بعد 10 دقايق» is a countdown, not a clock time.
+            val countdown = c.has("بعد") &&
+                (Numbers.toInt(clause) != null || Regex("\\d+").containsMatchIn(clause))
+            return Step(if (countdown) Kind.TIMER else Kind.REMIND, original = clause)
+        }
+        if (c.has(*EXPENSE_WORDS.toTypedArray())) return Step(Kind.EXPENSE, original = clause)
+        if (c.has(*TASK_WORDS.toTypedArray()) ||
+            (c.startsWith(*TASK_STARTERS.toTypedArray()) && c.has("مهمه", "لازم", "تاسك"))
+        ) {
+            return Step(Kind.TASK, original = clause)
+        }
+        if (c.has(*CALL_WORDS.toTypedArray()) && Regex("\\d{4,}").containsMatchIn(clause)) {
+            return Step(Kind.CALL, original = clause)
+        }
+
+        // ---- opening something ----
+        val openAt = c.f.indexOfFirst { it in OPEN_VERBS }
+        if (openAt >= 0) {
+            var from = openAt + 1
+            while (from < c.n && c.f[from] in FILLER) from++
+            // «افتح الإعدادات على الواي فاي»: two parts, the app and the screen inside it.
+            val inside = c.f.drop(from).indexOfFirst {
+                it == "على" || it == "علي" || it == "في" || it == "جوه" || it == "جوا" || it == "داخل"
+            }
+            if (inside > 0) {
+                val words = c.restFrom(from).split(Regex("\\s+"))
+                val app = tidy(words.take(inside).joinToString(" "))
+                val screen = tidy(words.drop(inside + 1).joinToString(" "))
+                if (app.isNotBlank() && screen.isNotBlank()) {
+                    return Step(Kind.OPEN_SCREEN, target = app, extra = screen, original = clause)
+                }
+            }
+            val name = tidy(c.restFrom(from))
+            if (name.isBlank()) return Step(Kind.OPEN_APP, original = clause)
+            return Step(Kind.OPEN_APP, target = name, original = clause)
+        }
+
+        // ---- WhatsApp itself: «ابعت واتساب لـ…» ----
+        if (c.has(*WHATSAPP_WORDS.toTypedArray()) && c.has(*SEND_WORDS.toTypedArray())) {
+            return Step(Kind.WHATSAPP, original = clause)
+        }
+
+        // ---- a question about the phone, or the name of a screen ----
+        val device = c.has(*DEVICE_WORDS.toTypedArray()) || c.hasPhrase("واي فاي")
+        if (device) {
+            val asking = c.has(*ASKING.toTypedArray())
+            if (!asking && SettingsScreens.find(clause) != null) {
+                return Step(Kind.OPEN_SCREEN, target = "", extra = tidy(clause), original = clause)
+            }
+            val what = when {
+                c.has("بطاريه", "شحن") -> "بطاريه"
+                c.hasPhrase("واي فاي", "وايفاي") || c.has("شبكه", "نت", "النت", "انترنت") -> "شبكه"
+                c.has("صوت", "مايك") -> "صوت"
+                else -> "كل"
+            }
+            return Step(Kind.DEVICE, target = what, original = clause)
+        }
+
+        // ---- «الواي فاي» on its own: he named the screen, not the verb ----
+        if (SettingsScreens.find(clause) != null) {
+            return Step(Kind.OPEN_SCREEN, target = "", extra = tidy(clause), original = clause)
+        }
+
+        // ---- «واتساب» on its own, when it really is an app on this phone ----
+        if (c.n <= 3 && knows(clause)) return Step(Kind.OPEN_APP, target = tidy(clause), original = clause)
+
+        return Step(Kind.UNKNOWN, original = clause)
+    }
+
+    /** «للإعدادات» و«للواتس»: the letter he leans on is not part of the name. */
+    private fun tidy(name: String): String {
+        val words = name.split(Regex("\\s+")).filter { it.isNotBlank() }.toMutableList()
+        if (words.isEmpty()) return ""
+        val first = words[0]
+        if (first.length > 4 && first.startsWith("لل")) {
+            words[0] = "ال" + first.substring(2)
+        } else if (first.length > 3 && first.startsWith("ل")) {
+            words[0] = first.substring(1)
+        }
+        return words.joinToString(" ")
+    }
+
+    // ---- a first guess at an unclear sentence ----------------------------
+
+    /**
+     * When it truly does not know, this is the one question worth asking: what it probably
+     * missed, and the words that would have made it clear. Null when there is no honest guess.
+     */
+    fun guess(sentence: String): String? {
+        val c = Clause(sentence)
+        if (c.n == 0) return null
+        if (c.has(*OPEN_VERBS.toTypedArray())) return "أفتح إيه بالظبط؟ قول «افتح» وبعدها اسم التطبيق."
+        if (c.has(*TAP_VERBS.toTypedArray())) return "أدوس على إيه؟ قول «دوس على» وبعدها الكلمة اللي على الشاشة."
+        if (c.has(*TYPE_VERBS.toTypedArray())) return "أكتب إيه؟ قول «اكتب» وبعدها الكلام."
+        if (c.has(*TIMER_WORDS.toTypedArray())) return "المؤقت كام؟ قول «تايمر 5 دقايق»."
+        if (c.has(*REMIND_WORDS.toTypedArray())) return "أفكّرك بإيه وامتى؟ قول «فكرني بكرة الساعة 9»."
+        if (c.has(*EXPENSE_WORDS.toTypedArray())) return "دفعت كام؟ قول «دفعت 50 جنيه بنزين»."
+        if (c.has(*CALL_WORDS.toTypedArray())) return "أكلّم مين؟ قول «اتصل بـ 01000000000»."
+        return null
+    }
+}
