@@ -100,9 +100,9 @@ private enum class Beat { CALM, HEART, BREATH, VOICE, NONE }
  */
 private enum class Ripple(val periodMs: Float, val rings: Int, val alpha: Float) {
     NONE(0f, 0, 0f),
-    SLOW(2100f, 1, 0.20f),
-    FAST(950f, 2, 0.38f),
-    ASK(1500f, 2, 0.52f)
+    SLOW(2100f, 1, 0.34f),
+    FAST(950f, 2, 0.60f),
+    ASK(1500f, 2, 0.85f)
 }
 
 private class Mode(
@@ -121,7 +121,7 @@ private class Mode(
 private fun modeOf(s: OrbState): Mode = when (s) {
     OrbState.IDLE -> Mode(45f, 0.55f, Beat.CALM, 0.16f, 0.42f, 40f, null, HaloDim)
     OrbState.LISTENING -> Mode(138f, 0.95f, Beat.HEART, 0.50f, 0.75f, 18f, null, HaloGold, Ripple.SLOW)
-    OrbState.HEARING -> Mode(215f, 1.00f, Beat.HEART, 0.72f, 0.95f, 14f, null, HaloWarm, Ripple.FAST)
+    OrbState.HEARING -> Mode(215f, 1.00f, Beat.HEART, 0.88f, 1.00f, 13f, null, HaloWarm, Ripple.FAST)
     OrbState.THINKING -> Mode(300f, 1.00f, Beat.BREATH, 0.30f, 0.60f, 9f, null, HaloAmber)
     OrbState.ACTING -> Mode(345f, 1.00f, Beat.BREATH, 0.58f, 0.50f, 7f, null, HaloBlue)
     OrbState.SPEAKING -> Mode(106f, 0.90f, Beat.VOICE, 0.45f, 0.85f, 12f, null, HaloCream)
@@ -318,9 +318,9 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
         val halo = r * 1.92f
         drawCircle(
             brush = Brush.radialGradient(
-                0f to f.halo.copy(alpha = 0.8f * f.glow),
-                0.34f to f.halo.shade(0.78f).copy(alpha = 0.26f * f.glow),
-                0.64f to Color.Transparent,
+                0f to f.halo.copy(alpha = 0.85f * f.glow),
+                0.34f to f.halo.shade(0.85f).copy(alpha = 0.44f * f.glow),
+                0.68f to Color.Transparent,
                 1f to Color.Transparent,
                 center = c,
                 radius = halo
@@ -441,8 +441,8 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
             val r1 = r * ((if (major) 41.5f else 43f) / 50f)
             val r2 = r * (46.5f / 50f)
             drawLine(
-                color = if (major) f.halo.copy(alpha = 0.85f * 0.30f)
-                else f.halo.shade(0.88f).copy(alpha = 0.5f * 0.30f),
+                color = if (major) f.halo.copy(alpha = 0.85f * 0.52f)
+                else f.halo.shade(0.88f).copy(alpha = 0.5f * 0.52f),
                 start = Offset(c.x + cos(a) * r1, c.y + sin(a) * r1),
                 end = Offset(c.x + cos(a) * r2, c.y + sin(a) * r2),
                 strokeWidth = (if (major) 1.1f else 0.8f) * k,
@@ -717,21 +717,25 @@ private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
             }
         }
         OrbState.WAITING -> {
-            // A tap: the point to press, and two rings coming off it. This one is the only state
-            // that is asking him for something, so it is the only one drawn as a hand's action.
-            drawCircle(color = color, radius = 2.3f * unit, center = Offset(i(12f), j(15f)))
-            for (s in 0 until 2) {
-                val rr = (5.0f + s * 3.0f) * unit
-                drawArc(
-                    color = color.copy(alpha = 0.78f - s * 0.26f),
-                    startAngle = 200f,
-                    sweepAngle = 140f,
-                    useCenter = false,
-                    topLeft = Offset(i(12f) - rr, j(15f) - rr),
-                    size = Size(rr * 2f, rr * 2f),
-                    style = Stroke(width = w * 0.8f, cap = StrokeCap.Round)
-                )
-            }
+            // A question mark. This is the only state that is asking him for something, so it is
+            // the only one drawn as a question: press the place, or answer.
+            drawArc(
+                color = color,
+                startAngle = 165f,
+                sweepAngle = 195f,
+                useCenter = false,
+                topLeft = Offset(i(12f) - 4.3f * unit, j(8.8f) - 4.3f * unit),
+                size = Size(8.6f * unit, 8.6f * unit),
+                style = Stroke(width = w, cap = StrokeCap.Round)
+            )
+            drawLine(
+                color = color,
+                start = Offset(i(12f), j(13.6f)),
+                end = Offset(i(12f), j(15.4f)),
+                strokeWidth = w,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = color, radius = 1.25f * unit, center = Offset(i(12f), j(19.2f)))
         }
         OrbState.SUCCESS -> {
             // The tick draws itself from the left, so a done thing looks done rather than frozen.
