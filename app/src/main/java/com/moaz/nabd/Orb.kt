@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -857,7 +859,11 @@ fun NabdOrb(
             frame.value = motion.frame(state)
         }
     }
-    Canvas(modifier) {
+    // `orb-drawn:` is the state the orb is actually drawing, not the state it was asked for. The
+    // two are one frame apart, and a screenshot taken on the asked-for state catches the previous
+    // screen: that is how three of the six state photographs came out labelled wrong. A test that
+    // waits for this one is looking at pixels that exist.
+    Canvas(modifier.semantics { contentDescription = "orb-drawn:" + frame.value.state.name }) {
         // The halo reaches 1.92 of the radius, so the sphere keeps room for it inside the box.
         val r = min(size.width, size.height) * 0.26f
         drawOrb(frame.value, Offset(size.width / 2f, size.height / 2f), r)

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 val CHIPS = listOf(
     "دفعت 150 جنيه قهوة",
@@ -102,42 +105,72 @@ fun GoldButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
+/**
+ * One card per timer, each with the name he gave it. A second timer used to cancel the first, so
+ * the screen only ever had one to draw; the brain keeps them all now, and if the screen drew one
+ * the others would exist only in the notification. Running timers come first, in the brain's own
+ * order, then the paused ones.
+ */
 @Composable
-fun TimerBanner(timer: TimerController, onPause: () -> Unit, onCancel: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp), shape, Gold.copy(alpha = 0.4f)) {
-        Column(Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text(timer.label, style = LabelStyle.copy(color = Cream))
-                    Text(
-                        String.format(java.util.Locale.US, "%02d:%02d", timer.remaining / 60, timer.remaining % 60),
-                        style = GoldNumStyle,
-                        modifier = Modifier.semantics { contentDescription = "timer-clock" }
-                    )
-                }
-                Row {
-                    Box(
-                        Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f))
-                            .clickable { onPause() }.semantics { contentDescription = "timer-pause" },
-                        contentAlignment = Alignment.Center
-                    ) { Text(if (timer.paused) "▶" else "❚❚", style = SmallStyle.copy(color = Cream)) }
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        Modifier.size(32.dp).clip(CircleShape).background(Danger.copy(alpha = 0.2f))
-                            .clickable { onCancel() }.semantics { contentDescription = "timer-cancel" },
-                        contentAlignment = Alignment.Center
-                    ) { Text("✕", style = SmallStyle.copy(color = Danger)) }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.10f))) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(if (timer.total == 0) 0f else (timer.remaining.toFloat() / timer.total).coerceIn(0f, 1f))
-                        .height(3.dp)
-                        .background(Gold)
+fun TimerBanner(
+    timers: List<NabdTimer>,
+    onPause: (Long) -> Unit,
+    onResume: (Long) -> Unit,
+    onCancel: (Long) -> Unit
+) {
+    if (timers.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth()) {
+            if (timers.size > 1) {
+                Text(
+                    "المؤقتات",
+                    style = KpiLabelStyle,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
                 )
+            }
+            for (t in timers) {
+                val shape = RoundedCornerShape(16.dp)
+                GlassCard(Modifier.fillMaxWidth().padding(top = 8.dp), shape, Gold.copy(alpha = 0.4f)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(t.label, style = LabelStyle.copy(color = Cream))
+                                Text(
+                                    String.format(java.util.Locale.US, "%02d:%02d", t.remaining / 60, t.remaining % 60),
+                                    style = GoldNumStyle,
+                                    modifier = Modifier.semantics { contentDescription = "timer-clock" }
+                                )
+                            }
+                            Row {
+                                Box(
+                                    Modifier.size(32.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f))
+                                        .clickable { if (t.paused) onResume(t.id) else onPause(t.id) }
+                                        .semantics { contentDescription = "timer-pause:" + t.label },
+                                    contentAlignment = Alignment.Center
+                                ) { Text(if (t.paused) "▶" else "❚❚", style = SmallStyle.copy(color = Cream)) }
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    Modifier.size(32.dp).clip(CircleShape).background(Danger.copy(alpha = 0.2f))
+                                        .clickable { onCancel(t.id) }
+                                        .semantics { contentDescription = "timer-cancel:" + t.label },
+                                    contentAlignment = Alignment.Center
+                                ) { Text("✕", style = SmallStyle.copy(color = Danger)) }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.10f))) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth(if (t.total == 0) 0f else (t.remaining.toFloat() / t.total).coerceIn(0f, 1f))
+                                    .height(3.dp)
+                                    .background(if (t.paused) Gold.copy(alpha = 0.5f) else Gold)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -449,9 +482,9 @@ fun PrivacyBody(onClose: (() -> Unit)? = null) {
             PrivacyHeading("اللي بيقراه")
             PrivacyLine("الميكروفون: بيسمع طول ما الدايرة شغالة، أو لما تدوس على الدايرة في التطبيق، وبطّل أول ما تقفلها.")
             PrivacyLine("الشاشة: بيقرا اللي مكتوب عليها وقت ما ينفّذ أمر على تطبيق تاني، عشان يعرف يدوس فين. القراية دي على التليفون ومش بتتبعت.")
-            PrivacyLine("الإشعارات: بس لو فعّلت «إشعارات الفون» بنفسك. بيتقرا اللي على الشاشة وقت ما تسأله، ومفيش إشعارات بتتسجل.")
+            PrivacyLine("الإشعارات الجديدة: بتتحفظ في الذاكرة بس لو فعّلت القراية بالصوت، وآخر ٨ بس، وبتتمسح أول ما تتقال أو تقفل التطبيق.")
             PrivacyLine("مفيش صور ولا تسجيل شاشة: مفيش سكرين شوت ولا فيديو بيتاخد من شاشتك.")
-            PrivacyLine("جهات الاتصال: بس لما تقول «اتصل بـ…». بيقرا الاسم والرقم على التليفون عشان يعرف مين تقصد، والأسماء والأرقام مش بتتبعت لجوجل ولا بتتسجل.")
+            PrivacyLine("جهات الاتصال: بس لما تقول «اتصل» أو «ابعت». بيقرا الاسم والرقم على التليفون عشان يعرف مين تقصد، والأسماء والأرقام مش بتتبعت لجوجل ولا بتتسجل.")
             PrivacyLine("المكالمة: لو أديت إذن الاتصال بيتصل لوحده؛ ولو رفضت الإذن، بيفتح شاشة الاتصال والرقم جواها ويسيب الدوسة عليك.")
             PrivacyHeading("اللي بيروح لجوجل")
             PrivacyLine("كلامك بعد ما يتحول لنص، أو الصوت نفسه لو حصل عن طريق التعرف على الكلام.")
@@ -609,8 +642,6 @@ fun HomeTab(
     onToggleControl: () -> Unit = {},
     onToggleNotify: () -> Unit = {},
     frozenOrbMs: Long? = null,
-    /** The apps he opens most, in the brain's order. Empty until the brain counts them. */
-    frequent: List<String> = emptyList()
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // The in-app version of the floating circle's deaf window: without the microphone permission
@@ -619,6 +650,14 @@ fun HomeTab(
     val micReady = remember(orbState) {
         ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    // His most-used apps, counted and ordered by the brain, read off the main thread because the
+    // usage query is the system's and it is not instant. An empty answer draws nothing at all.
+    var frequentApps by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        frequentApps = withContext(Dispatchers.IO) {
+            runCatching { Apps.mostUsed(ctx, 5) }.getOrDefault(emptyList())
+        }
     }
     var showLog by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
@@ -675,7 +714,12 @@ fun HomeTab(
             )
         }
 
-        if (timer.running) TimerBanner(timer, { timer.togglePause() }, { timer.cancel() })
+        TimerBanner(
+            timers = timer.timers,
+            onPause = { timer.pause(it) },
+            onResume = { timer.resume(it) },
+            onCancel = { timer.cancel(it) }
+        )
 
         Box(Modifier.fillMaxWidth().height(268.dp), contentAlignment = Alignment.Center) {
             Box(
@@ -710,7 +754,7 @@ fun HomeTab(
         // again with one press.
         RecentCommands(remember(orbState, result) { recentCommands(ctx) }, onCommand)
         CommandPill(onCommand)
-        FrequentApps(frequent) { onCommand("افتح " + it) }
+        FrequentApps(frequentApps) { onCommand("افتح " + it) }
         ChipRow(onCommand)
         KpiRow(store)
         PrivacyCard { showPrivacy = true }
