@@ -771,7 +771,10 @@ class OverlayService : Service() {
                 answerWith("الميكروفون مش راضي يشتغل. دوس على الدايرة وأنا أحاول تاني")
                 setOrb(OrbState.LISTENING)
                 notify("الميكروفون مش راضي يشتغل. دوس على الدايرة")
-                NabdLog.record(this, "ميكروفون", "وقف المحاولة بعد $armSeq محاولات (كود $error)")
+                NabdLog.record(
+                    this@OverlayService, "ميكروفون",
+                    "وقف المحاولة بعد $armSeq محاولات (كود $error)"
+                )
                 return
             }
             if (misses >= PAUSE_AFTER) {
