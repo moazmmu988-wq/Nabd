@@ -22,6 +22,8 @@ object AppKnowledge {
 
     private const val SETTINGS_PKG = "com.android.settings"
 
+    private fun isSettings(pkg: String) = pkg == SETTINGS_PKG || pkg.contains("settings")
+
     /** Opens a screen inside Settings straight away. */
     fun openSettingsScreen(ctx: Context, spoken: String): String? {
         val hit = SettingsScreens.find(spoken) ?: return null
