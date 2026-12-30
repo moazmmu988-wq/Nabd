@@ -120,7 +120,7 @@ class NabdAccessibility : AccessibilityService() {
                 want.contains(words) && words.length > 2 -> 40
                 else -> 0
             }
-            if (score > 0) hits.add(score + if (node.isClickable) 5 else 0 to node)
+            if (score > 0) hits.add((score + if (node.isClickable) 5 else 0) to node)
         }
         for (i in 0 until node.childCount) {
             collect(runCatching { node.getChild(i) }.getOrNull(), want, hits, depth + 1)
@@ -169,7 +169,7 @@ class NabdAccessibility : AccessibilityService() {
         val root = runCatching { rootInActiveWindow }.getOrNull()
         val target = firstScrollable(root, 0)
         val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val ok = runCatching { target?.performAction(action) }.getOrDefault(false)
+        val ok = runCatching { target?.performAction(action) }.getOrNull() ?: false
         if (ok) onResult(true, if (down) "نزلت صفحة" else "طلعت صفحة")
         else onResult(false, "الشاشة دي مش بتتحرك")
     }
