@@ -102,13 +102,21 @@ fun SplashOverlay(
         }
         showWord = true
     }
+    // `ready` arrives as a plain value, so it must be a key: a loop inside the old effect
+    // captured the first value and spun forever, which is why the splash never handed over.
+    var wordDone by remember(replayKey) { mutableStateOf(false) }
     LaunchedEffect(replayKey) {
         if (frozenAtMs != null) return@LaunchedEffect
         delay(SPLASH_MS + 420)
         showWord = true
-        while (!ready) delay(40)
-        delay(120)
-        finishing = true
+        wordDone = true
+    }
+    LaunchedEffect(replayKey, ready, wordDone) {
+        if (frozenAtMs != null) return@LaunchedEffect
+        if (ready && wordDone) {
+            delay(120)
+            finishing = true
+        }
     }
 
     val ctx = androidx.compose.ui.platform.LocalContext.current

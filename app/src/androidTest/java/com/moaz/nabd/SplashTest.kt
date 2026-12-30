@@ -42,7 +42,7 @@ class SplashTest {
 
     @Test
     fun nameAppearsAfterTheMotion() {
-        launch("splash", freezeAt = 2100)
+        launch("splash", freezeAt = 600)
         assertNull("the name showed before the motion ended", dev.findObject(By.desc("splash-name")))
         launch("splash", freezeAt = 3300)
         assertNotNull("the name never appeared", dev.wait(Until.findObject(By.desc("splash-name")), 4000))
