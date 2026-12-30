@@ -767,6 +767,11 @@ class NabdBrain(
             return CommandResult(false, "مقدرتش أفتح", "لقيت ${app.label} بس مش راضي يفتح.", Danger)
         }
         runCatching { AppUse.hit(ctx, app.pkg) }
+        // «افتح X ودوس على Y»: the wait that makes the second step land on the app, not on
+        // whatever was on the screen before it.
+        if (NabdAccessibility.connected()) {
+            runCatching { NabdAccessibility.waitForPackage(app.pkg, 2_500) }
+        }
         return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت ${app.label}", Success)
     }
 
@@ -790,6 +795,7 @@ class NabdBrain(
             return CommandResult(false, "مقدرتش أفتح", "لقيت ${app.label} بس مش راضي يفتح.", Danger)
         }
         if (NabdAccessibility.connected()) {
+            runCatching { NabdAccessibility.waitForPackage(app.pkg, 2_500) }
             val (tok, msg) = NabdAccessibility.tapBlocking(wanted)
             if (tok) return CommandResult(true, "تم التنفيذ • شاشة", "فتحت ${app.label} ودوست على «$wanted»", Success)
             return CommandResult(

@@ -11,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -124,10 +125,11 @@ class NabdAccessibility : AccessibilityService() {
             return if (ok) true to "عملت اللي اتعلمته: «${lesson.command}»"
             else false to "لقيته بس مش قادر أدوس عليه"
         }
-        // The spot he pressed is still the answer when the view has no name.
-        val ok = tapAt(lesson.left + (lesson.right - lesson.left) / 2, lesson.top + (lesson.bottom - lesson.top) / 2)
-        return if (ok) true to "عملت اللي اتعلمته في نفس المكان"
-        else false to "مش لاقي المكان اللي علمتني عليه"
+        // Nothing on this screen answers to the lesson any more. The place he pressed was
+        // stored as pixels, and pixels move when a layout, a font size or a keyboard changes:
+        // pressing them blind is how a lesson starts doing the wrong thing quietly.
+        NabdLog.record(this, "درس", "«${lesson.command}» مش لاقي مكانه، مش هدوس في مكان قديم")
+        return false to "المكان اللي علّمتني عليه اتغير. قول الأمر تاني وعلّمني المكان الجديد."
     }
 
     private fun findByViewId(id: String): AccessibilityNodeInfo? {
@@ -201,7 +203,24 @@ class NabdAccessibility : AccessibilityService() {
                 want.contains(words) && words.length > 2 -> 40
                 else -> 0
             }
-            if (score > 0) hits.add((score + if (node.isClickable) 5 else 0) to node)
+            if (score > 0) {
+                // What he can actually press wins: a label inside a button is not the button.
+                var ranked = score + if (node.isClickable) 15 else 0
+                // The shorter the label, the more likely it is the thing itself and not a
+                // paragraph that happens to mention it.
+                ranked += when {
+                    words.length <= want.length + 4 -> 8
+                    words.length > want.length * 3 -> -10
+                    else -> 0
+                }
+                // A live, on-screen control beats one that is scrolled away or disabled.
+                if (!node.isVisibleToUser) ranked -= 20
+                if (!node.isEnabled) ranked -= 10
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) ranked += 2
+                hits.add(ranked to node)
+            }
         }
         for (i in 0 until node.childCount) {
             collect(runCatching { node.getChild(i) }.getOrNull(), want, hits, depth + 1)
@@ -309,8 +328,39 @@ class NabdAccessibility : AccessibilityService() {
     private fun stepNumber(index: Int): String =
         arrayOf("١", "٢", "٣", "٤", "٥").getOrElse(index) { "•" }
 
-    /** «الهدف مش موجود»: the cursor shows its question mark where the thing should have been. */
+    /**
+     * «الهدف مش موجود». Before it says that, it deals with what is actually in the way: an ad, a
+     * permission dialog, a rating box, or a search icon that has to be pressed before the words
+     * exist. Only when those are gone does it admit it did not find it.
+     */
     private fun miss(text: String, pages: Int, onResult: (Boolean, String) -> Unit) {
+        miss(text, pages, false, onResult)
+    }
+
+    private fun miss(text: String, pages: Int, retried: Boolean, onResult: (Boolean, String) -> Unit) {
+        if (!retried) {
+            val blocker = findPopup() ?: findSearchControl()
+            if (blocker != null) {
+                val r = Rect()
+                blocker.getBoundsInScreen(r)
+                val label = blocker.text?.toString()
+                    ?: blocker.contentDescription?.toString()
+                    ?: "الحاجة اللي في النص"
+                if (r.width() > 0 && r.height() > 0) {
+                    actAt(
+                        r.centerX().toFloat(), r.centerY().toFloat(), r.height().toFloat(),
+                        CursorView.Kind.TAP, null, label
+                    ) { ok, _ ->
+                        NabdLog.record(this, "عائق", "«$label» → ${if (ok) "اتقفل" else "مقدرتش أقفله"}")
+                        main.postDelayed({
+                            if (ok) lookFor(text, 0, onResult)
+                            else miss(text, pages, true, onResult)
+                        }, 650)
+                    }
+                    return
+                }
+            }
+        }
         // No centre-of-screen cursor: if it did not find the thing, it does not pretend to aim.
         NabdLog.record(this, "بحث", "مش لاقي «$text» بعد $pages صفحة")
         onResult(
@@ -318,6 +368,77 @@ class NabdAccessibility : AccessibilityService() {
             (if (pages > 0) "مش لاقي «$text» بعد ما نزلت $pages صفحة"
             else "مش لاقي حاجة اسمها $text على الشاشة") + cursorHint()
         )
+    }
+
+    /** The words a dialog uses to get out of the way. */
+    private val POPUP_WORDS = setOf(
+        "سماح", "السماح", "موافق", "موافقه", "اغلاق", "اقفال", "تخطي", "تخطى", "لاحقا",
+        "لا شكرا", "حسنا", "تمام", "تم", "متابعه", "استمرار", "اقبل", "قبول", "بعدين",
+        "allow", "ok", "okay", "close", "skip", "gotit", "notnow", "accept", "continue", "later",
+        "dismiss", "no thanks", "agree"
+    )
+
+    /** The first thing on the screen that is a dialog's way out. */
+    private fun findPopup(): AccessibilityNodeInfo? {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        val found = ArrayList<AccessibilityNodeInfo>()
+        collectPopups(root, found, 0)
+        return found.firstOrNull()
+    }
+
+    private fun collectPopups(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>, depth: Int) {
+        if (node == null || depth > 24 || out.size >= 6) return
+        val words = Apps.norm(
+            node.text?.toString().orEmpty() + " " + node.contentDescription?.toString().orEmpty()
+        )
+        if (words.isNotBlank()) {
+            val hit = POPUP_WORDS.any { it == words || words == Apps.norm(it) }
+            if (hit && node.isVisibleToUser) {
+                // The clickable one is the button; the label may be inside it.
+                val target = clickableSelf(node) ?: node
+                out.add(target)
+            }
+        }
+        for (i in 0 until node.childCount) {
+            collectPopups(runCatching { node.getChild(i) }.getOrNull(), out, depth + 1)
+        }
+    }
+
+    /** The node itself, or the closest parent that can actually be pressed. */
+    private fun clickableSelf(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var n: AccessibilityNodeInfo? = node
+        var guard = 0
+        while (n != null && guard < 4) {
+            if (n.isClickable) return n
+            n = runCatching { n?.parent }.getOrNull()
+            guard++
+        }
+        return null
+    }
+
+    /** A magnifier, in an app that never shows its search box until it is pressed. */
+    private fun findSearchControl(): AccessibilityNodeInfo? {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        val found = ArrayList<AccessibilityNodeInfo>()
+        collectSearch(root, found, 0)
+        return found.firstOrNull()
+    }
+
+    private fun collectSearch(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>, depth: Int) {
+        if (node == null || depth > 24 || out.size >= 3) return
+        val words = Apps.norm(
+            node.text?.toString().orEmpty() + " " + node.contentDescription?.toString().orEmpty()
+        )
+        val id = node.viewIdResourceName.orEmpty().lowercase()
+        val looks = words == "بحث" || words == "ابحث" || words.startsWith("بحث") ||
+            words == "search" || id.contains("search") || id.contains("query")
+        if (looks && node.isVisibleToUser && !node.isEditable) {
+            val target = clickableSelf(node)
+            if (target != null) out.add(target)
+        }
+        for (i in 0 until node.childCount) {
+            collectSearch(runCatching { node.getChild(i) }.getOrNull(), out, depth + 1)
+        }
     }
 
     /** One tap at an exact point, after the cursor has visibly arrived there. */
@@ -363,7 +484,22 @@ class NabdAccessibility : AccessibilityService() {
                 runCatching { field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
                 ok = runCatching { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
             }
-            onResult(ok, (if (ok) "كتبت «$what»" else "مقدرتش أكتب في الخانة دي") + cursorHint())
+            // The key he would press next: «بحث» on a search box, «إرسال» on a message. Only
+            // when the box is not a paragraph, so nothing is sent halfway through.
+            var acted = false
+            if (ok) {
+                val multi = (field.inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+                if (!multi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    acted = runCatching {
+                        field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                    }.getOrDefault(false)
+                }
+            }
+            onResult(
+                ok,
+                (if (ok) "كتبت «$what»" else "مقدرتش أكتب في الخانة دي") +
+                    (if (acted) " ودوست على زرار الكيبورد" else "") + cursorHint()
+            )
         }
     }
 
@@ -376,6 +512,25 @@ class NabdAccessibility : AccessibilityService() {
             if (hit != null) return hit
         }
         return null
+    }
+
+    /** Which app is in front right now, from the screen itself. */
+    private fun foregroundNow(): String? = runCatching {
+        rootInActiveWindow?.packageName?.toString()
+    }.getOrNull()
+
+    /**
+     * «افتح X» ثم «دوس على Y»: the second step must not start before the app is actually on the
+     * screen. This is the wait that makes a two-step sentence land.
+     */
+    private fun waitForPackageNow(pkg: String, timeoutMs: Long): Boolean {
+        if (pkg.isBlank()) return false
+        val until = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < until) {
+            if (foregroundNow() == pkg) return true
+            Thread.sleep(120)
+        }
+        return foregroundNow() == pkg
     }
 
     /** «استنى لحد ما يظهر»: it watches the screen for the thing, then says it is there. */
@@ -550,6 +705,13 @@ class NabdAccessibility : AccessibilityService() {
             runCatching { latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
             return out
         }
+
+        /** Which app is in front, read off the screen itself. */
+        fun foregroundPackage(): String? = live?.foregroundNow()
+
+        /** Waits for an app to really come to the front, so the next step lands on it. */
+        fun waitForPackage(pkg: String, timeoutMs: Long = 3_000): Boolean =
+            live?.waitForPackageNow(pkg, timeoutMs) ?: false
 
         fun tapBlocking(text: String, timeoutMs: Long = 9_000): Pair<Boolean, String> {
             val s = live ?: return false to "التحكم مش متشغّل"
