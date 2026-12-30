@@ -157,7 +157,7 @@ class LoopProofTest {
         note("cursor_result.txt", "ok=$ok msg=$msg")
 
         // The tap must land: the app switches to the expenses screen only if it did.
-        val landed = dev.wait(Until.findObject(By.desc("exp-total")), 8_000)
+        val landed = dev.wait(Until.findObject(By.desc("exp-total")), 8_000) != null
         shot("cursor_4_landed.png")
 
         // And the coordinates written by the action must be the element's own centre.
