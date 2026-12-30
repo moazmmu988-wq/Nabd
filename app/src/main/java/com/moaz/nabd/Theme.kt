@@ -48,6 +48,9 @@ val HaloCream = Color(0xFFF2E8D4)
 val HaloGreen = Color(0xFF8CD696)
 val HaloRed = Color(0xFFE87050)
 
+/** The colour of a closed microphone. Gold means it can hear him; this means it cannot. */
+val HaloOff = Color(0xFF6E737E)
+
 /** Working the screen has its own colour, so «acting» never reads as «thinking». */
 val ActionBlue = Color(0xFF9CC2E6)
 

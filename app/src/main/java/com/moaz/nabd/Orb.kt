@@ -145,12 +145,18 @@ private fun Color.shade(f: Float): Color = Color(red * f, green * f, blue * f, a
 private const val SWITCH_MS = 260f
 private const val MARK_MS = 380f
 
+/** What the orb says when the microphone is closed: awake is not the same as hearing him. */
+const val ORB_MUTED_LABEL = "مش سامعك دلوقتي، دوس على الدايرة"
+
 /**
  * The motion, frame for frame: the phase, the beat, the travelling gold arc and the two ribbon
  * groups all advance exactly as the preview's requestAnimationFrame loop does.
  */
 class OrbMotion {
     var pressed = false
+
+    /** True when the microphone is closed. The orb must not look awake while it is deaf. */
+    var muted = false
 
     /** Milliseconds since the motion started, the same clock the preview reads. */
     var clock = 0f
@@ -189,6 +195,10 @@ class OrbMotion {
         val prev = if (settled) modeOf(from) else m
         val t = if (settled) (sinceChange / SWITCH_MS).coerceIn(0f, 1f) else 1f
         val ease = 1f - (1f - t) * (1f - t)
+        // Gold means «it can hear you». With the microphone closed it wears grey and the rings
+        // stop, because a deaf orb that looks awake is the lie he complained about.
+        val target = if (muted) HaloOff else m.halo
+        val was = if (muted) HaloOff else prev.halo
         val b = beat(clock, m.beat)
         val amp = when (m.beat) {
             Beat.HEART -> 0.052f * b
@@ -209,7 +219,7 @@ class OrbMotion {
             state = s,
             beat = b,
             scale = if (pressed) 0.92f else 1f + amp,
-            glow = min(1f, m.glow + glowAdd),
+            glow = min(1f, m.glow + glowAdd) * (if (muted) 0.55f else 1f),
             arcAngle = arcAngle + extra,
             arcOp = m.arcOp,
             rib = m.rib,
@@ -217,10 +227,11 @@ class OrbMotion {
             ribB = ribB,
             tint = m.tint,
             clock = clock,
-            halo = mix(prev.halo, m.halo, ease),
-            ripplePhase = if (m.ripple == Ripple.NONE) 0f else (clock % m.ripple.periodMs) / m.ripple.periodMs,
-            rippleRings = m.ripple.rings,
-            rippleAlpha = m.ripple.alpha,
+            halo = mix(was, target, ease),
+            ripplePhase = if (m.ripple == Ripple.NONE || muted) 0f else (clock % m.ripple.periodMs) / m.ripple.periodMs,
+            rippleRings = if (muted) 0 else m.ripple.rings,
+            rippleAlpha = if (muted) 0f else m.ripple.alpha,
+            muted = muted,
             // A tick that appears is an event; a tick that was always there is a screenshot.
             markProgress = when {
                 !settled -> 1f
@@ -262,9 +273,10 @@ class OrbMotion {
         }
 
         /** Deterministic snapshot: the orb exactly [tMs] after it started, for the tests. */
-        fun at(state: OrbState, tMs: Long, pressed: Boolean = false): OrbFrame {
+        fun at(state: OrbState, tMs: Long, pressed: Boolean = false, muted: Boolean = false): OrbFrame {
             val m = OrbMotion()
             m.pressed = pressed
+            m.muted = muted
             // Arrive in the state first, at zero time, so the tick and the colour blend are timed
             // from the moment it entered it rather than from the object being created.
             m.step(0f, state)
@@ -298,7 +310,22 @@ data class OrbFrame(
     val rippleRings: Int = 0,
     val rippleAlpha: Float = 0f,
     /** 0..1: how much of the mark has drawn itself in. 1 means whole. */
-    val markProgress: Float = 1f
+    val markProgress: Float = 1f,
+    /** True when the microphone is closed: the orb is grey and its rings are still. */
+    val muted: Boolean = false
+)
+
+private val GOLD_BEZEL = listOf(
+    Color(0xFF5A4520), Color(0xFFC79A55), Color(0xFFE8C98A), Color(0xFFFFF6E0),
+    Color(0xFFD9B25A), Color(0xFF6B5024), Color(0xFFA9843F), Color(0xFFF3DFB0),
+    Color(0xFF5A4520)
+)
+
+/** The same ring with no gold in it, for the states where the microphone is closed. */
+private val GREY_BEZEL = listOf(
+    Color(0xFF33363C), Color(0xFF6E737E), Color(0xFF8A909C), Color(0xFFB9BEC8),
+    Color(0xFF6E737E), Color(0xFF33363C), Color(0xFF565B64), Color(0xFF9AA0AC),
+    Color(0xFF33363C)
 )
 
 /** The preview draws the orb in a 70px box; every length below is in those pixels. */
@@ -453,17 +480,11 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
         // The gold arc: a 110 degree comet that never stops, faster in every busier state
         drawArcComet(f, c, r, k)
 
-        // The champagne bezel, fixed
+        // The champagne bezel, fixed, except that a closed microphone takes the gold off it: on a
+        // deaf orb nothing should look like it is listening.
         rotate(110f, pivot = c) {
             drawCircle(
-                brush = Brush.sweepGradient(
-                    listOf(
-                        Color(0xFF5A4520), Color(0xFFC79A55), Color(0xFFE8C98A), Color(0xFFFFF6E0),
-                        Color(0xFFD9B25A), Color(0xFF6B5024), Color(0xFFA9843F), Color(0xFFF3DFB0),
-                        Color(0xFF5A4520)
-                    ),
-                    center = c
-                ),
+                brush = Brush.sweepGradient(if (f.muted) GREY_BEZEL else GOLD_BEZEL, center = c),
                 radius = r - 0.9f * k,
                 center = c,
                 style = Stroke(width = 1.8f * k)
@@ -583,7 +604,7 @@ private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
     val box = 0.42f * 2f * r
     val unit = box / 24f
     val w = 2.1f * unit
-    val color = Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.92f)
+    val color = if (f.muted) HaloOff.copy(alpha = 0.85f) else Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.92f)
     fun i(v: Float) = c.x + (v - 12f) * unit
     fun j(v: Float) = c.y + (v - 12f) * unit
 
@@ -775,14 +796,15 @@ fun NabdOrb(
     pressed: Boolean,
     modifier: Modifier = Modifier,
     frozenAtMs: Long? = null,
+    muted: Boolean = false,
     motion: OrbMotion = remember { OrbMotion() }
 ) {
     val frame: MutableState<OrbFrame> = remember {
-        mutableStateOf(if (frozenAtMs != null) OrbMotion.at(state, frozenAtMs, pressed) else OrbMotion.at(state, 0))
+        mutableStateOf(if (frozenAtMs != null) OrbMotion.at(state, frozenAtMs, pressed, muted) else OrbMotion.at(state, 0, pressed, muted))
     }
-    LaunchedEffect(state, frozenAtMs) {
+    LaunchedEffect(state, frozenAtMs, muted) {
         if (frozenAtMs != null) {
-            frame.value = OrbMotion.at(state, frozenAtMs, pressed)
+            frame.value = OrbMotion.at(state, frozenAtMs, pressed, muted)
             return@LaunchedEffect
         }
         var last = 0L
@@ -792,6 +814,7 @@ fun NabdOrb(
             val dt = ((now - last) / 1_000_000f).coerceIn(0f, 200f)
             last = now
             motion.pressed = pressed
+            motion.muted = muted
             motion.step(dt, state)
             frame.value = motion.frame(state)
         }
