@@ -104,10 +104,11 @@ class OverlayService : Service() {
             kind: CursorView.Kind,
             height: Float,
             step: String?,
-            onTap: () -> Unit
+            onTap: () -> Unit,
+            onNoCursor: () -> Unit
         ): Boolean {
             val s = active ?: return false
-            s.main.post { s.cursorStepNow(x, y, kind, height, step, onTap) }
+            s.main.post { s.cursorStepNow(x, y, kind, height, step, onTap, onNoCursor) }
             return true
         }
 
@@ -255,12 +256,11 @@ class OverlayService : Service() {
     private var orbY = 0
     private var acting = false
 
-    private fun stretchForCursor() {
-        if (acting) return
-        val manager = wm ?: return
-        val frame = root ?: return
-        val lp = params ?: return
-        acting = true
+    private fun stretchForCursor(): Boolean {
+        if (acting) return true
+        val manager = wm ?: return false
+        val frame = root ?: return false
+        val lp = params ?: return false
         lp.width = WindowManager.LayoutParams.MATCH_PARENT
         lp.height = WindowManager.LayoutParams.MATCH_PARENT
         lp.x = 0
@@ -284,8 +284,31 @@ class OverlayService : Service() {
             )
             c.visibility = View.VISIBLE
         }
-        runCatching { manager.updateViewLayout(frame, lp) }
+        val stretched = runCatching { manager.updateViewLayout(frame, lp) }.isSuccess
+        if (!stretched) {
+            // Put everything back the way it was: a half-stretched window is worse than none.
+            lp.width = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.x = orbX
+            lp.y = orbY
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            orbRow?.let { row ->
+                (row.layoutParams as? FrameLayout.LayoutParams)?.let { f ->
+                    f.leftMargin = 0
+                    f.topMargin = 0
+                    row.layoutParams = f
+                }
+            }
+            cursorView?.let { c ->
+                c.visibility = View.INVISIBLE
+                c.layoutParams = FrameLayout.LayoutParams(0, 0)
+            }
+            runCatching { manager.updateViewLayout(frame, lp) }
+            return false
+        }
+        acting = true
         applyOrbVisibility()
+        return true
     }
 
     private fun shrinkAfterCursor() {
@@ -320,22 +343,25 @@ class OverlayService : Service() {
         kind: CursorView.Kind,
         height: Float,
         step: String?,
-        onTap: () -> Unit
+        onTap: () -> Unit,
+        onNoCursor: () -> Unit
     ) {
         val manager = wm ?: getSystemService(WindowManager::class.java)
-        if (manager == null) { onTap(); return }
+        if (manager == null) { noCursor("مفيش نافذة على الشاشة", onNoCursor); return }
         wm = manager
         val frame = root
         val view = cursorView
         if (frame == null || view == null) {
-            NabdLog.record(this, "مؤشر", "مفيش نافذة للدايرة، الدوسة بتحصل من غير مؤشر")
-            onTap()
+            noCursor("مفيش نافذة للدايرة", onNoCursor)
             return
         }
         // Executing on the screen is a state of its own: the orb must not look idle while a
         // finger it does not have is pressing things for him.
         setOrb(OrbState.ACTING)
-        stretchForCursor()
+        if (!stretchForCursor()) {
+            noCursor("مقدرتش أعرض المؤشر", onNoCursor)
+            return
+        }
         // One frame later, so the view has the full-screen size the travel is measured against.
         view.post {
             view.runTo(x, y, kind, height, step, onTap = {
@@ -350,6 +376,19 @@ class OverlayService : Service() {
      * little orb; the view itself stays, because it is the same window's child now and a second
      * window is exactly what his phone refused.
      */
+    /**
+     * He said it twice: the press is tied to the cursor. So when the cursor cannot be shown the
+     * step stops and says so - a command that fails in the open is better than an app pressing a
+     * screen he cannot see.
+     */
+    private fun noCursor(why: String, onNoCursor: () -> Unit) {
+        NabdLog.record(this, "مؤشر", "$why، مش هدوس")
+        answerWith("مش عارف أعرض المؤشر")
+        setOrb(OrbState.ERROR)
+        shrinkAfterCursor()
+        onNoCursor()
+    }
+
     private fun dropCursor() {
         val v = cursorView ?: return
         runCatching { v.fadeOut() }
