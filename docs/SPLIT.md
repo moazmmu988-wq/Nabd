@@ -2,11 +2,9 @@
 
 Every file in this repository belongs to exactly one owner below, or to the shared list that goes
 through main. The lists are generated from the repo's own file list and from `docs/owners.yml`, so
-they cannot drift from what is really there: a file that is added and not listed here shows up in
-`TREE.md` as **UNMAPPED**, and `docs/owners.yml` is where it gets fixed.
+they cannot drift: a file added and not listed here shows up in `TREE.md` as **UNMAPPED**.
 
-64 files in the repo: 49 owned by six workers, 15 shared. One more owner, `verification`, owns
-three files that arrive with its branch, listed at the end.
+66 files in the repo: 50 owned by five workers, 16 shared.
 
 ## The rule, in one line
 
@@ -76,7 +74,7 @@ The app when it is on screen and what it is allowed to do: the activity, the per
 
 Reads from other areas, and must not edit them: execution-and-brain (Commands.kt, Data.kt, Gemini.kt, NabdAccessibility.kt, NabdLog.kt, NabdNotifications.kt, TimerService.kt); orb-and-design (Home.kt, Orb.kt, Splash.kt, Theme.kt); overlay-and-voice (OverlayService.kt, Voice.kt); tests (DebugBridge.kt, Harness.kt)
 
-## 5. `tests` — 14 files
+## 5. `tests` — 15 files
 
 Proof instead of belief: every unit and instrumented test, plus the debug harness and the debug bridge the instrumented tests drive. This area writes no app behaviour.
 
@@ -88,6 +86,7 @@ Proof instead of belief: every unit and instrumented test, plus the debug harnes
 - `app/src/androidTest/java/com/moaz/nabd/OverlayMicTest.kt`
 - `app/src/androidTest/java/com/moaz/nabd/OverlayWindowTest.kt`
 - `app/src/androidTest/java/com/moaz/nabd/SplashTest.kt`
+- `app/src/androidTest/java/com/moaz/nabd/SpeakerTest.kt`
 - `app/src/androidTest/java/com/moaz/nabd/VoiceTest.kt`
 - `app/src/androidTest/assets/voice_test.wav`
 - `app/src/test/java/com/moaz/nabd/UnitTest.kt`
@@ -99,18 +98,13 @@ Reads from other areas, and must not edit them: execution-and-brain (AppKnowledg
 
 ## The two areas that write no app code
 
-They exist so nothing reaches him unproven:
-
 - `tests` owns the tests and the harness above. It writes the proof that a change does what it says.
-- `verification` owns three tool files and no app code at all. It runs a real APK on a real
-  emulator, drives it, and photographs what happened.
+- `verification` owns three tool files and no app code at all: it runs a real APK on a real emulator
+  and photographs what happened. Those three files arrive with its branch and are listed at the end.
 
 A change is not done when it compiles. It is done when one of these two has shown it working.
 
 ## Shared — goes through main, owned by no worker
-
-Build files, CI, the signing key, the docs and the map itself. A worker does not edit these; it asks
-main, and main either changes them or hands the change to the owner.
 
 - `build.gradle.kts`
 - `settings.gradle.kts`
@@ -121,6 +115,7 @@ main, and main either changes them or hands the change to the owner.
 - `.github/workflows/build.yml`
 - `.github/workflows/tree.yml`
 - `tools/tree.py`
+- `tools/emulator-suite.sh`
 - `docs/owners.yml`
 - `docs/TEAM.md`
 - `docs/SPLIT.md`
@@ -130,7 +125,7 @@ main, and main either changes them or hands the change to the owner.
 
 ## `verification` — 3 files, arriving with the `verify/emulator-eyes` branch
 
-The eyes. It installs one exact APK on a real emulator, drives it, and photographs what actually happened, so nobody has to take a green tick on trust. It owns these three files and touches no app code.
+The eyes. It installs one exact APK on a real emulator, drives it and photographs what actually happened. It owns these three files and touches no app code.
 
 - `tools/fetch-apks.sh`
 - `tools/verify-emulator.py`
@@ -139,13 +134,13 @@ The eyes. It installs one exact APK on a real emulator, drives it, and photograp
 ## How a file moves
 
 A file changes owner only by an edit to `docs/owners.yml` plus a regenerated `TREE.md`, made by main
-in one push. Until that push the old owner stands, which is what keeps two workers off one file.
+in one push. Until that push the old owner stands.
 
 ## Working rules
 
-The full rules are in [`docs/TEAM.md`](TEAM.md). The four that matter for a split:
+Full rules in [`docs/TEAM.md`](TEAM.md). The four that matter for a split:
 
 1. One owner per file, and never edit another owner's file, not even a typo. Ask.
-2. A new file is added to `docs/owners.yml` in the same push that adds it, with its purpose and its owner.
+2. A new file is added to `docs/owners.yml` in the same push that adds it.
 3. Pull with `--rebase` before pushing. Never force-push `main`.
 4. `TREE.md` is generated. Never edit it by hand.
