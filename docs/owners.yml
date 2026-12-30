@@ -58,6 +58,7 @@ areas:
       - app/src/main/java/com/moaz/nabd/SettingsScreens.kt
       - app/src/main/java/com/moaz/nabd/Device.kt
       - app/src/main/java/com/moaz/nabd/Lessons.kt
+      - app/src/main/java/com/moaz/nabd/Egyptian.kt
   - id: brain
     title: Understanding the command, keeping the data, talking to Gemini
     owner: brain
@@ -143,6 +144,7 @@ files:
   app/src/main/java/com/moaz/nabd/Speech.kt: "Turns a number into the words he would say (150 becomes «مية وخمسين»), because Arabic engines read digits badly."
 
   # --- seeing and acting
+  app/src/main/java/com/moaz/nabd/Egyptian.kt: "فهم الكلام المصري: الجملة الناقصة والطلب الواحد بخمس صيغ، بلا أندرويد"
   app/src/main/java/com/moaz/nabd/NabdAccessibility.kt: "The part that can see the screen and touch it: one action per step, with the cursor travelling to the exact spot first. Off until he switches it on himself."
   app/src/main/java/com/moaz/nabd/AppKnowledge.kt: "What نَبْض knows about an app besides its name: its package, the screen it opens on, the screens inside it, and its icon."
   app/src/main/java/com/moaz/nabd/Apps.kt: "Every app on the phone, and the name he says turned into the right one, matched against the Arabic names he uses, the label and the package."
