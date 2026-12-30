@@ -249,7 +249,10 @@ class NabdAccessibility : AccessibilityService() {
             onResult(false, "«$label» ملوش مكان على الشاشة، مش هدوس في مكان مش بتاعه")
             return
         }
-        moveCursor(x, y, height, kind, step) {
+        moveCursor(x, y, height, kind, step, onNoCursor = {
+            NabdLog.record(this, "مؤشر", "مش عارف أعرض المؤشر، مش هدوس «$label»")
+            onResult(false, "مش عارف أعرض المؤشر، فمش هدوس على «$label»")
+        }) {
             dispatchTap(x, y) { ok ->
                 NabdLog.record(this, "لمسة", "«$label» عند ${x.toInt()},${y.toInt()} → ${if (ok) "تمت" else "فشلت"}")
                 onResult(
@@ -259,6 +262,25 @@ class NabdAccessibility : AccessibilityService() {
                 )
             }
         }
+    }
+
+    /**
+     * Presses a node the way a finger would: the cursor goes there first, and the press only
+     * happens from the coordinates the cursor stood on. Used by the blocking search flow, which
+     * runs off the main thread, so waiting for the main-thread callback here is safe.
+     */
+    private fun pressWithCursor(node: AccessibilityNodeInfo, label: String, timeoutMs: Long = 5_000): Boolean {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        if (r.width() <= 0 || r.height() <= 0) return false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        actAt(r.centerX().toFloat(), r.centerY().toFloat(), r.height().toFloat(), CursorView.Kind.TAP, null, label) { ok, _ ->
+            done.set(ok)
+            latch.countDown()
+        }
+        runCatching { latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        return done.get()
     }
 
     /** Move the cursor to the spot, then tap it. One step, on its own. */
@@ -284,7 +306,10 @@ class NabdAccessibility : AccessibilityService() {
                 }
                 val sx = sr.centerX().toFloat()
                 val sy = sr.centerY().toFloat()
-                moveCursor(sx, sy, sr.height().toFloat(), CursorView.Kind.SCROLL, stepNumber(pages)) {
+                moveCursor(sx, sy, sr.height().toFloat(), CursorView.Kind.SCROLL, stepNumber(pages), onNoCursor = {
+                    NabdLog.record(this, "مؤشر", "مش عارف أعرض المؤشر، مش همرر")
+                    onResult(false, "مش عارف أعرض المؤشر، فمش همرر الشاشة")
+                }) {
                     // The drag starts exactly where the cursor is standing.
                     val moved = runCatching {
                         scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
@@ -475,7 +500,10 @@ class NabdAccessibility : AccessibilityService() {
         field.getBoundsInScreen(r)
         val cx = r.centerX().toFloat()
         val cy = r.centerY().toFloat()
-        moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TYPE, null) {
+        moveCursor(cx, cy, r.height().toFloat(), CursorView.Kind.TYPE, null, onNoCursor = {
+            NabdLog.record(this, "مؤشر", "مش عارف أعرض المؤشر، مش هكتب")
+            onResult(false, "مش عارف أعرض المؤشر، فمش هكتب في «$where»")
+        }) {
             val args = android.os.Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, what)
             }
@@ -516,9 +544,7 @@ class NabdAccessibility : AccessibilityService() {
         if (field == null) {
             val search = findSearchControl()
             if (search != null) {
-                val clicked = runCatching {
-                    search.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                }.getOrDefault(false)
+                val clicked = runCatching { pressWithCursor(search, "زرار البحث") }.getOrDefault(false)
                 NabdLog.record(this, "بحث", "زرار البحث → " + (if (clicked) "اتفتح" else "مفتحش"))
                 Thread.sleep(450)
                 field = firstEditable(null, 0)
@@ -549,9 +575,7 @@ class NabdAccessibility : AccessibilityService() {
         while (System.currentTimeMillis() < until) {
             val hit = findNode(query)
             if (hit != null && hit.isVisibleToUser) {
-                val pressed = runCatching {
-                    hit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                }.getOrDefault(false)
+                val pressed = runCatching { pressWithCursor(hit, query) }.getOrDefault(false)
                 if (pressed) {
                     NabdLog.record(this, "بحث", "«$query» → أول نتيجة اتفتحت")
                     return true to "بحثت عن «$query» وفتحت أول نتيجة"
@@ -719,18 +743,34 @@ class NabdAccessibility : AccessibilityService() {
         }, 440)
     }
 
-    private fun moveCursor(x: Float, y: Float, height: Float, kind: CursorView.Kind, step: String?, then: () -> Unit) {
+    /**
+     * The press is tied to the cursor: this only runs `then` once the ring is actually on the
+     * screen, at these coordinates. If it cannot be drawn - no window, the stretch refused,
+     * anything - `onNoCursor` runs instead and nothing is pressed. He asked for that twice.
+     */
+    private fun moveCursor(
+        x: Float,
+        y: Float,
+        height: Float,
+        kind: CursorView.Kind,
+        step: String?,
+        onNoCursor: () -> Unit,
+        then: () -> Unit
+    ) {
         if (ensureCursor()) {
-            cursor?.runTo(x, y, kind, height, step, then) ?: then()
-            return
+            val view = cursor
+            if (view != null) {
+                view.runTo(x, y, kind, height, step, then)
+                return
+            }
         }
         // This phone refuses the accessibility window. The orb's own window is proven on it, so
         // the cursor is drawn there instead of never appearing.
-        if (OverlayService.cursorStep(x, y, kind, height, step, then)) {
+        if (OverlayService.cursorStep(x, y, kind, height, step, then, onNoCursor)) {
             cursorProblem = null
             return
         }
-        then()
+        onNoCursor()
     }
 
     /** «الهدف مش موجود»: the cursor shows its question mark where the thing should have been. */
