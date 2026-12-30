@@ -20,7 +20,7 @@ object Egyptian {
         SPEND, MY_TASKS, DONE_TASK, REPEAT, CORRECTION, TIME_NOW,
         VOLUME_UP, VOLUME_DOWN, MUTE, MUSIC, FLASHLIGHT,
         HOME, RECENTS, SHADE, COPY, PASTE, PREFERENCE, SEND, CONFIRM, NOTIFY_ALOUD_ON, NOTIFY_ALOUD_OFF,
-        TIMER_CANCEL, TIMER_LEFT,
+        TIMER_CANCEL, TIMER_LEFT, LOG_LAST,
         HELLO, THANKS, WHO_AM_I, CAPABILITY, GOODBYE,
         UNKNOWN
     }
@@ -95,7 +95,11 @@ object Egyptian {
         fun has(vararg words: String): Boolean = words.any { it in f }
 
         /** «واي فاي» is two words but one thing, so phrases are matched on the whole clause. */
-        fun hasPhrase(vararg phrases: String): Boolean = phrases.any { joined.contains(it) }
+        fun hasPhrase(vararg phrases: String): Boolean {
+            // The phrases are folded too, so «السجل» and «سجل» and «جرى» and «جري» all work.
+            val j = joined
+            return phrases.any { p -> p.isNotBlank() && j.contains(fold(p)) }
+        }
         fun startsWith(vararg words: String): Boolean = n > 0 && f[0] in words
 
         /** A verb is matched on the word as he said it: «الشغل» is work, «شغل» is play/open. */
@@ -312,6 +316,13 @@ object Egyptian {
         // «روح للرئيسية» و«الرئيسية»: the home key, whatever verb is in front of it.
         if (c.has(*HOME_WORDS.toTypedArray()) && c.n <= 4 && !c.has(*WHATSAPP_WORDS.toTypedArray())) {
             return Step(Kind.HOME, original = clause)
+        }
+
+        // ---- what actually happened, from the on-phone log ----
+        if (c.hasPhrase("ايه اللي حصل", "اخر حاجه حصلت", "السجل", "اللوج", "ايه اللي جرى") ||
+            (c.has("حصل") && c.has("ايه", "اخر"))
+        ) {
+            return Step(Kind.LOG_LAST, original = clause)
         }
 
         // ---- reading them out loud, which he has to ask for ----

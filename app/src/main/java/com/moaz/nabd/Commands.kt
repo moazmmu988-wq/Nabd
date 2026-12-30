@@ -831,6 +831,7 @@ class NabdBrain(
         Egyptian.Kind.WAIT_FOR -> waitForWords(step.target)
         Egyptian.Kind.TIMER -> startTimer(step.original)
         Egyptian.Kind.TIMER_CANCEL -> stopTimers()
+        Egyptian.Kind.LOG_LAST -> lastActions()
         Egyptian.Kind.TIMER_LEFT -> timeLeft()
         Egyptian.Kind.REMIND -> addReminder(step.original)
         Egyptian.Kind.EXPENSE -> addExpense(step.original)
@@ -1008,6 +1009,16 @@ class NabdBrain(
         timer.start(secs, name)
         val mins = if (secs % 60 == 0) "${secs / 60} دقائق" else "$secs ثانية"
         return CommandResult(true, "تم التنفيذ • تايمر", "تم تشغيل مؤقت لمدة $mins", GoldLight)
+    }
+
+    /**
+     * «ايه اللي حصل؟»: the last few things it did, from the log it keeps on the phone. When
+     * something goes wrong he can hear it instead of opening developer options.
+     */
+    private fun lastActions(): CommandResult {
+        val lines = NabdLog.recent(ctx).take(3)
+        if (lines.isEmpty()) return CommandResult(true, "تم التنفيذ • السجل", "مفيش حاجة مسجلة لسه", Amber)
+        return CommandResult(true, "تم التنفيذ • السجل", lines.joinToString("\n"), Gold)
     }
 
     /** «وقف المؤقت»: the one on show goes; the others keep running. */
