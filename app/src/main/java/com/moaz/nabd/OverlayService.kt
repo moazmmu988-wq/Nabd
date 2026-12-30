@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -140,6 +141,10 @@ class OverlayService : Service() {
 
     private var rec: SpeechRecognizer? = null
     private var phase = Phase.WAKE
+
+    // ---- the microphone opens through one gate ------------------------------------------
+    private val mic = MicGate()
+    private var armSeq = 0
     private var workToken = 0
     private var watchdog: Runnable? = null
     private var misses = 0
@@ -610,21 +615,30 @@ class OverlayService : Service() {
     // ---- listening ----------------------------------------------------------
 
     /**
-     * One session at a time, and never in a hurry. The first version restarted the recogniser
-     * the instant it reported an error, so a device that answers "no match" immediately produced
-     * a microphone opening and closing several times a second, and the main thread never got a
-     * breath. Now: a single pending restart, a real gap between sessions, backoff that grows, and
-     * a pause when the recogniser keeps refusing.
+     * The one way the microphone is ever re-armed.
+     *
+     * He reported the phone opening the microphone about twenty times in one instant. Every
+     * path used to post its own re-arm - the error callback, the results callback, the turn
+     * ending, the wake word - so one failure could bounce between them with nothing holding the
+     * floor. Now every path comes through here, and here there is a floor: no start within
+     * [MicGate] of the last one, whatever was asked for, and only one pending arm at a
+     * time. A failed session can re-arm itself exactly once, after a backoff, and never from
+     * inside the callback that failed.
      */
     private fun scheduleListen(afterMs: Long) {
         if (stopping) return
+        if (mic.gaveUp) return
         pending?.let { main.removeCallbacks(it) }
+        val wait = mic.waitBefore(afterMs, SystemClock.elapsedRealtime())
+        if (wait > afterMs) {
+            NabdLog.record(this, "ميكروفون", "تأجيل فتح المايك ${wait}ms (كان مطلوب $afterMs)")
+        }
         val task = Runnable {
             pending = null
             listen()
         }
         pending = task
-        main.postDelayed(task, afterMs)
+        main.postDelayed(task, wait)
     }
 
     private fun listen() {
@@ -639,6 +653,18 @@ class OverlayService : Service() {
             notify("التعرف على الكلام مش متاح على الجهاز")
             return
         }
+        val now = SystemClock.elapsedRealtime()
+        val floor = mic.waitBefore(0L, now)
+        if (floor > 0L) {
+            // Belt and braces: the gate above should have prevented this, and if it ever does
+            // not, the microphone is not opened again - it is counted and written down.
+            NabdLog.record(this, "ميكروفون", "فتح متكرر اتمنع (فاضل ${floor}ms)")
+            scheduleListen(floor)
+            return
+        }
+        mic.onArm(now)
+        armSeq++
+        NabdLog.record(this, "ميكروفون", "فتح المايك #$armSeq")
         orb?.setMuted(false)
         val r = rec ?: SpeechRecognizer.createSpeechRecognizer(this).also {
             rec = it
@@ -651,7 +677,10 @@ class OverlayService : Service() {
     }
 
     private val recognizerListener = object : RecognitionListener {
-        override fun onReadyForSpeech(p: Bundle?) { misses = 0 }
+        override fun onReadyForSpeech(p: Bundle?) {
+            misses = 0
+            mic.onWorking()
+        }
         override fun onBeginningOfSpeech() {
             // He is talking: the orb says it is hearing him, not that it is still waiting.
             if (phase == Phase.COMMAND) setOrb(OrbState.HEARING)
@@ -723,6 +752,20 @@ class OverlayService : Service() {
                 return
             }
             misses++
+            val now = SystemClock.elapsedRealtime()
+            if (mic.onError(now)) {
+                // It has refused again and again. Stop opening it: he taps the circle when he
+                // wants to try again, and the app stops burning the microphone in the meantime.
+                micGaveUp = true
+                pending?.let { main.removeCallbacks(it) }
+                pending = null
+                orb?.setMuted(true)
+                answerWith("الميكروفون مش راضي يشتغل. دوس على الدايرة وأنا أحاول تاني")
+                setOrb(OrbState.LISTENING)
+                notify("الميكروفون مش راضي يشتغل. دوس على الدايرة")
+                NabdLog.record(this, "ميكروفون", "وقف المحاولة بعد $armSeq محاولات (كود $error)")
+                return
+            }
             if (misses >= PAUSE_AFTER) {
                 // The recogniser keeps refusing: stop opening the microphone for a while instead
                 // of hammering it, and let him tap the orb when he wants it.
@@ -763,6 +806,9 @@ class OverlayService : Service() {
     }
 
     private fun wakeUp() {
+        // A tap or the wake word is a deliberate act: it clears a microphone that gave up, and
+        // it is allowed to open immediately rather than wait out the floor.
+        mic.onDeliberate()
         if (phase == Phase.WORK) {
             sayBusy("يا نبض")
             return
