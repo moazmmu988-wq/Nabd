@@ -89,26 +89,29 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
           script: |
-            set +e
             rm -f FAILED
             adb install -r apks/nabd-debug.apk
             adb install -r apks/nabd-androidTest.apk
             adb shell pm grant com.moaz.nabd android.permission.RECORD_AUDIO
-            run_test () {
-              adb shell am force-stop com.moaz.nabd
-              adb shell am instrument -w -e class "$1" com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > "$2.txt" 2>&1
-              cat "$2.txt"
-              grep -q "OK (" "$2.txt" || touch FAILED
-            }
-            run_test com.moaz.nabd.OrbTest t_orb
-            run_test com.moaz.nabd.SplashTest t_splash
-            run_test com.moaz.nabd.GeminiLiveTest t_gemini
-            run_test com.moaz.nabd.FlowTest t_flow
+            adb shell am force-stop com.moaz.nabd
+            adb shell am instrument -w -e class com.moaz.nabd.OrbTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_orb.txt 2>&1 || true
+            cat t_orb.txt
+            grep -q "OK (" t_orb.txt || touch FAILED
+            adb shell am force-stop com.moaz.nabd
+            adb shell am instrument -w -e class com.moaz.nabd.SplashTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_splash.txt 2>&1 || true
+            cat t_splash.txt
+            grep -q "OK (" t_splash.txt || touch FAILED
+            adb shell am force-stop com.moaz.nabd
+            adb shell am instrument -w -e class com.moaz.nabd.GeminiLiveTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_gemini.txt 2>&1 || true
+            cat t_gemini.txt
+            grep -q "OK (" t_gemini.txt || touch FAILED
+            adb shell am force-stop com.moaz.nabd
+            adb shell am instrument -w -e class com.moaz.nabd.FlowTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_flow.txt 2>&1 || true
+            cat t_flow.txt
+            grep -q "OK (" t_flow.txt || touch FAILED
             mkdir -p shots
-            adb logcat -d -v time > shots/logcat.txt
-            for f in $(adb shell run-as com.moaz.nabd ls files | tr -d '\r'); do
-              adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" || true
-            done
+            adb logcat -d -v time > shots/logcat.txt || true
+            for f in $(adb shell run-as com.moaz.nabd ls files | tr -d '\r'); do adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" || true; done
             ls -l shots
             test ! -f FAILED
       - uses: actions/upload-artifact@v4
