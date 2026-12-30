@@ -1,6 +1,5 @@
 package com.moaz.nabd
 
-import android.content.Context
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -104,7 +103,8 @@ fun SplashOverlay(
         finishing = true
     }
 
-    val asset = remember { MotionAsset.find(ctx = LocalCtx(), name = "intro_animation") }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val asset = remember { MotionAsset.find(ctx, "intro_animation") }
 
     Box(
         Modifier
@@ -144,9 +144,6 @@ fun SplashOverlay(
         }
     }
 }
-
-@Composable
-private fun LocalCtx(): Context = androidx.compose.ui.platform.LocalContext.current
 
 /** The preview's splash drawing, exactly: glow, core, 360 sweep, wave, all driven by p. */
 fun DrawScope.drawSplash(tMs: Long, w: Float, h: Float) {

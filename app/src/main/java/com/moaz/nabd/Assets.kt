@@ -55,9 +55,13 @@ fun AssetAnimation(asset: MotionAsset, modifier: Modifier = Modifier, onDone: ((
             LottieAnimation(
                 composition = composition,
                 modifier = modifier.fillMaxSize(),
-                iterations = 1,
-                onAnimationFinished = { onDone?.invoke() }
+                iterations = 1
             )
+            LaunchedEffect(composition) {
+                val d = composition?.duration?.toLong() ?: 3000L
+                delay(d)
+                onDone?.invoke()
+            }
         }
     }
 }

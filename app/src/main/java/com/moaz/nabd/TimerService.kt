@@ -34,7 +34,7 @@ class TimerService : Service() {
             else ((endAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0)
             if (!paused && remaining <= 0) {
                 val nm = getSystemService(NotificationManager::class.java)
-                nm?.notify(77, Notify.build(this, "نَبْض", saved.optString("label", "المؤقت") + " خلص"))
+                nm?.notify(77, Notify.build(this@TimerService, "نَبْض", saved.optString("label", "المؤقت") + " خلص"))
                 s.saveTimer(null)
                 stopSelf()
                 return
@@ -44,7 +44,7 @@ class TimerService : Service() {
             val pct = (remaining * 100 / total).coerceIn(0, 100)
             val text = if (paused) "$mm — متوقف" else "$mm — $pct%"
             val nm = getSystemService(NotificationManager::class.java)
-            nm?.notify(78, Notify.build(this, label, text, ongoing = true))
+            nm?.notify(78, Notify.build(this@TimerService, label, text, ongoing = true))
             handler.postDelayed(this, 1000)
         }
     }
@@ -56,7 +56,7 @@ class TimerService : Service() {
         store = Store(applicationContext)
         Notify.ensure(this)
         val initial = Notify.build(this, "نَبْض", "المؤقت شغال", ongoing = true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(78, initial, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(78, initial)

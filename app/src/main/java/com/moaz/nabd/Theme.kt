@@ -2,7 +2,6 @@ package com.moaz.nabd
 
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -47,18 +46,15 @@ val Plex = FontFamily(
     Font(R.font.ibm_bold, FontWeight.Bold)
 )
 
-@OptIn(ExperimentalTextApi::class)
-private fun st(
+fun st(
     size: Float,
     weight: FontWeight,
-    color: Color = Cream,
-    brush: Brush? = null
+    color: Color = Cream
 ) = TextStyle(
     fontFamily = Plex,
     fontSize = size.sp,
     fontWeight = weight,
-    color = if (brush == null) color else Color.Unspecified,
-    brush = brush,
+    color = color,
     platformStyle = PlatformTextStyle(includeFontPadding = false)
 )
 
@@ -72,9 +68,9 @@ val GoldLabelStyle = st(12f, FontWeight.SemiBold, Gold)
 val AmberLabelStyle = st(12f, FontWeight.SemiBold, Amber)
 val KpiLabelStyle = st(12f, FontWeight.Normal, Muted)
 val KpiValueStyle = st(18f, FontWeight.Bold)
-val GoldNumStyle = st(18f, FontWeight.Bold, brush = goldTextBrush)
+val GoldNumStyle = st(18f, FontWeight.Bold, GoldLight)
 val ChipStyle = st(12f, FontWeight.Normal, ChipText)
-val GoldTextStyle = st(12f, FontWeight.SemiBold, brush = goldTextBrush)
+val GoldTextStyle = st(12f, FontWeight.SemiBold, GoldLight)
 val ButtonLabelStyle = st(16f, FontWeight.Bold, Obsidian)
 val SplashWordStyle = st(36f, FontWeight.Bold, Cream)
 val SplashSubStyle = st(12f, FontWeight.Normal, Gold)
