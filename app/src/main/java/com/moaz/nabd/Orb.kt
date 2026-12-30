@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -16,6 +17,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import kotlin.math.PI
@@ -74,8 +76,8 @@ private fun modeOf(s: OrbState): Mode = when (s) {
     OrbState.LISTENING -> Mode(138f, 0.95f, Beat.HEART, 0.50f, 0.75f, 18f, null)
     OrbState.THINKING -> Mode(300f, 1.00f, Beat.BREATH, 0.30f, 0.60f, 9f, null)
     OrbState.SPEAKING -> Mode(106f, 0.90f, Beat.VOICE, 0.45f, 0.85f, 12f, null)
-    OrbState.SUCCESS -> Mode(0f, 0.90f, Beat.NONE, 0.80f, 0.55f, 30f, Color(0x33, 0x8C, 0xD6, 0x96))
-    OrbState.ERROR -> Mode(14f, 0.85f, Beat.NONE, 0.70f, 0.35f, 46f, Color(0x38, 0xE8, 0x70, 0x50), shake = true)
+    OrbState.SUCCESS -> Mode(0f, 0.90f, Beat.NONE, 0.80f, 0.55f, 30f, Color(0x8C, 0xD6, 0x96, 0x33))
+    OrbState.ERROR -> Mode(14f, 0.85f, Beat.NONE, 0.70f, 0.35f, 46f, Color(0xE8, 0x70, 0x50, 0x38), shake = true)
 }
 
 /**
@@ -247,9 +249,15 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
             center = c
         )
 
-        // Gold ribbons inside the glass, two groups turning against each other
-        drawRibbons(f, c, r, k, f.ribA, first = true)
-        drawRibbons(f, c, r, k, f.ribB, first = false)
+        // Gold ribbons inside the glass, two groups turning against each other. The glass clips
+        // them, the way the preview's overflow:hidden does, and they are drawn 24% wider than it.
+        val glass = Path().apply {
+            addOval(Rect(c.x - r, c.y - r, c.x + r, c.y + r))
+        }
+        clipPath(glass) {
+            drawRibbons(f, c, r, k, f.ribA, first = true)
+            drawRibbons(f, c, r, k, f.ribB, first = false)
+        }
 
         // Bottom warmth and the inner shadow of the glass
         drawOval(
@@ -311,8 +319,8 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
             val r1 = r * ((if (major) 40.5f else 42.5f) / 50f)
             val r2 = r * (46.5f / 50f)
             drawLine(
-                color = if (major) Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.85f * 0.55f)
-                else Color(0xE8, 0xC9, 0x8A).copy(alpha = 0.5f * 0.55f),
+                color = if (major) Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.85f * 0.42f)
+                else Color(0xE8, 0xC9, 0x8A).copy(alpha = 0.5f * 0.42f),
                 start = Offset(c.x + cos(a) * r1, c.y + sin(a) * r1),
                 end = Offset(c.x + cos(a) * r2, c.y + sin(a) * r2),
                 strokeWidth = (if (major) 1.1f else 0.8f) * k,
@@ -383,7 +391,7 @@ private fun DrawScope.drawRibbons(f: OrbFrame, c: Offset, r: Float, k: Float, an
             val rx = 2f * p[6] - p[4]
             val ry = 2f * p[7] - p[5]
             path.cubicTo(px(rx, c, r), py(ry, c, r), px(p[8], c, r), py(p[9], c, r), px(p[10], c, r), py(p[11], c, r))
-            val w = rib.w * 2f * r / 100f
+            val w = rib.w * 2f * r * RIB_BOX / 100f * 0.72f
             val a = alpha * rib.a
             val brush = Brush.linearGradient(
                 0f to Color.Transparent,
@@ -394,14 +402,16 @@ private fun DrawScope.drawRibbons(f: OrbFrame, c: Offset, r: Float, k: Float, an
                 end = Offset(px(100f, c, r), py(80f, c, r))
             )
             // The preview blurs these by 0.9px: a wider, fainter pass underneath does the same.
-            drawPath(path, brush, alpha = 0.35f, style = Stroke(width = w * 2.4f, cap = StrokeCap.Round))
+            drawPath(path, brush, alpha = 0.22f, style = Stroke(width = w * 2.4f, cap = StrokeCap.Round))
             drawPath(path, brush, alpha = 1f, style = Stroke(width = w, cap = StrokeCap.Round))
         }
     }
 }
 
-private fun px(x: Float, c: Offset, r: Float) = c.x - r + x / 100f * 2f * r
-private fun py(y: Float, c: Offset, r: Float) = c.y - r + y / 100f * 2f * r
+private const val RIB_BOX = 1.24f
+
+private fun px(x: Float, c: Offset, r: Float) = c.x - r * RIB_BOX + x / 100f * 2f * r * RIB_BOX
+private fun py(y: Float, c: Offset, r: Float) = c.y - r * RIB_BOX + y / 100f * 2f * r * RIB_BOX
 
 /** The comet: transparent for 250 degrees, then it fades up to a solid white-gold tip. */
 private fun DrawScope.drawArcComet(f: OrbFrame, c: Offset, r: Float, k: Float) {
