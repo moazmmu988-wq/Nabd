@@ -669,6 +669,10 @@ class OverlayService : Service() {
         val guard = Runnable {
             if (!stopping && phase == Phase.WORK && token == workToken) {
                 NabdLog.record(this, "استثناء", "الأمر طول، رجعت أسمع: " + text)
+                // The turn died without an answer: whatever was on screen belongs to a turn that
+                // never finished, so it goes, rather than sitting there as if it were the result.
+                answerWith(null)
+                hideBubbleNow()
                 backToWaiting(GAP_MS)
             }
         }
