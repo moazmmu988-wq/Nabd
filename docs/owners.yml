@@ -61,6 +61,7 @@ areas:
       - app/src/main/java/com/moaz/nabd/Device.kt
       - app/src/main/java/com/moaz/nabd/Lessons.kt
       - app/src/main/java/com/moaz/nabd/Egyptian.kt
+      - app/src/main/java/com/moaz/nabd/NabdPhone.kt
   - id: brain
     title: Understanding the command, keeping the data, talking to Gemini
     owner: brain
@@ -72,6 +73,7 @@ areas:
       - app/src/main/java/com/moaz/nabd/TimerService.kt
       - app/src/main/java/com/moaz/nabd/NabdNotifications.kt
       - app/src/main/java/com/moaz/nabd/NabdLog.kt
+      - app/src/main/java/com/moaz/nabd/AgentSeam.kt
   - id: app-shell
     title: The activity, the permissions and the manifests it declares
     owner: app-shell
@@ -171,6 +173,7 @@ files:
   app/src/main/java/com/moaz/nabd/SettingsScreens.kt: "The screens inside Settings with the words he says for them and the action Android publishes for each one. Pure text, so it can be tested without a phone."
   app/src/main/java/com/moaz/nabd/Device.kt: "The phone's own state in words he can use: battery, connection, volume, read from the system and never guessed."
   app/src/main/java/com/moaz/nabd/Lessons.kt: "What he taught it by hand: one command and the place on the screen it should press for that command, saved on the phone and reused next time."
+  app/src/main/java/com/moaz/nabd/NabdPhone.kt: "The phone verbs an agent loop may use, and the only ones: read the screen, open an app, tap a label, type, scroll, back, home, wait. The same taps, waits and refusals the command layer uses, so a loop can never do anything the router could not."
 
   # --- the brain
   app/src/main/java/com/moaz/nabd/Commands.kt: "The Egyptian command layer: the shapes the preview understands, backed by the database, alarms, the timer service and real intents. Anything it cannot place goes to Gemini."
@@ -180,6 +183,7 @@ files:
   app/src/main/java/com/moaz/nabd/TimerService.kt: "Keeps a countdown alive while the app is off screen: a foreground notification ticking once a second off the persisted timer."
   app/src/main/java/com/moaz/nabd/NabdNotifications.kt: "His notifications, read through the one door Android gives an app for that, and a plain answer when it is not switched on."
   app/src/main/java/com/moaz/nabd/NabdLog.kt: "The last sixty things that happened, kept on the phone so a wrong action can be traced without developer options. Nothing leaves the device."
+  app/src/main/java/com/moaz/nabd/AgentSeam.kt: "The seam to an agent loop: what a goal may hand over, the phone verbs it may use, and the rule that keeps one-command sentences with the router. Holds no ported code, so it exists before the port lands."
 
   # --- the shell
   app/src/main/java/com/moaz/nabd/MainActivity.kt: "The app itself when it is on screen: the session that owns the store and the timer, every permission request (microphone, overlay, notifications, and the one-time call and contacts ask), and the root composable that moves between splash, home and settings."
