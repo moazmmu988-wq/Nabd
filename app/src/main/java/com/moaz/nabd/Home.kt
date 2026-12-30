@@ -552,10 +552,13 @@ fun HomeTab(
                 )
             }
         }
+        // The words follow the drawing, not the other way round: the state's own line wins, and
+        // only a live transcript may replace it. The status line can never lag behind the orb.
+        val line = orbState.statusLine(status)
         Text(
-            status,
+            line,
             style = LabelStyle.copy(color = orbState.labelColor),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "status:$status" },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "status:$line" },
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
         Spacer(Modifier.height(12.dp))

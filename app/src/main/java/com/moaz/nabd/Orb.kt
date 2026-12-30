@@ -85,6 +85,39 @@ enum class OrbState(val label: String) {
      */
     val inFlight: Boolean
         get() = this == LISTENING || this == HEARING || this == THINKING || this == ACTING
+
+    /** The states where the microphone is meant to be open: waiting for «يا نبض» or for the command. */
+    val micLive: Boolean
+        get() = this == IDLE || this == LISTENING || this == HEARING
+
+    /**
+     * What the bubble beside the orb may say in this state, and nothing else. The bubble is the
+     * orb's mouth, not a second voice: while the orb is working it may only say what the orb is
+     * doing, so an answer from the command before cannot still be sitting there. An answer is
+     * shown only in the states that produced one: it is being said, it was done, it failed.
+     *
+     * With the microphone closed, the states that would otherwise say «سامعك» say they cannot
+     * hear instead: the bubble and the grey orb must tell the same story.
+     */
+    fun bubble(answer: String?, muted: Boolean = false): String? = when {
+        muted && micLive -> ORB_MUTED_LABEL
+        this == IDLE -> null
+        this == LISTENING -> "سامعك… اتكلم"
+        this == HEARING -> "بسمع كلامك…"
+        this == THINKING -> "بفهم الأمر…"
+        this == ACTING -> "بنفّذ على الشاشة…"
+        this == WAITING -> "مستني منك دوسة"
+        this == SPEAKING, this == SUCCESS -> answer
+        this == ERROR -> answer ?: "مش عارف أعملها"
+    }
+
+    /**
+     * The words under the orb on the home screen. The state's own words win, so the line can
+     * never lag behind the drawing; the one exception is the live transcript, which is only
+     * allowed to stand in while it is actually hearing him.
+     */
+    fun statusLine(heard: String = ""): String =
+        if ((this == LISTENING || this == HEARING) && heard.isNotBlank()) heard else label
 }
 
 /**
