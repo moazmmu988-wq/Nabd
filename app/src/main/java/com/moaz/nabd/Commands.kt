@@ -270,8 +270,54 @@ class NabdBrain(
             return CommandResult(true, "تم التنفيذ • التطبيقات", "عندك ${names.size} تطبيق: " + names.take(6).joinToString("، "), Gold)
         }
 
+        // Which screens are inside an app
+        val screensQ = Regex("(?:شاشات|صفحات)\\s+(.+)").find(text)
+        if (screensQ != null) {
+            val app = Apps.find(ctx, screensQ.groupValues[1])
+            if (app != null) {
+                val list = AppKnowledge.screens(ctx, app)
+                val names = list.take(6).joinToString("، ") { it.label }
+                val said = if (list.isEmpty())
+                    "${app.label} مش بيسمح لأي تطبيق تاني يفتح شاشة جواه على طول."
+                else "جوه ${app.label} ${list.size} شاشة: $names"
+                return CommandResult(true, "تم التنفيذ • شاشات", said, Gold)
+            }
+        }
+
         // Open an app
         if (Regex("افتح|شغّل|شغل|ادخل|دخل|روح على|وديني|هاتلي|شوف").containsMatchIn(text)) {
+            // «افتح الإعدادات على الواي فاي»: the app, and the screen he wants inside it.
+            val inside = Regex(
+                "(?:افتحلي|افتح|شغّلي|شغّل|شغل|ادخل|دخل|روح على|وديني)\\s+(.+?)\\s+(?:على|علي|في|جوه|جوا|داخل)\\s+(.+)"
+            ).find(text)
+            if (inside != null) {
+                val appPart = inside.groupValues[1].trim()
+                val screenPart = inside.groupValues[2].trim()
+                val app = Apps.find(ctx, appPart)
+                if (app != null) {
+                    val hit = AppKnowledge.openScreen(ctx, app, screenPart)
+                    if (hit != null) {
+                        return CommandResult(true, "تم التنفيذ • شاشة", "فتحت ${app.label} — ${hit.label}", Success)
+                    }
+                    // No screen by that name: open the app and look for the words on it.
+                    if (Apps.open(ctx, app)) {
+                        if (NabdAccessibility.connected()) {
+                            val (tok, _) = NabdAccessibility.tapBlocking(screenPart)
+                            if (tok) {
+                                return CommandResult(true, "تم التنفيذ • شاشة", "فتحت ${app.label} ودوست على «$screenPart»", Success)
+                            }
+                        }
+                        return CommandResult(
+                            false, "محتاج خطوة زيادة",
+                            "فتحت ${app.label} بس مش لاقي «$screenPart» جواه لوحده. " +
+                                if (NabdAccessibility.connected()) "جرّب «اقرا الشاشة» وأنا أقولك اللي فيها."
+                                else "شغّل «التحكم في الفون» وأنا أدوّر عليه وأدوس.",
+                            Amber
+                        )
+                    }
+                }
+            }
+
             val spoken = text
                 .replace(Regex("افتحلي|افتح|شغّلي|شغّل|شغل|ادخل على|ادخل|دخل|روح على|وديني|هاتلي|شوف|تطبيق|برنامج|لي|لى"), " ")
                 .replace(Regex("\\s+"), " ")
@@ -282,6 +328,18 @@ class NabdBrain(
             val app = Apps.find(ctx, spoken)
             if (app != null && Apps.open(ctx, app)) {
                 return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت " + app.label, Success)
+            }
+            // «افتح الواي فاي»: he named a screen inside Settings, not an app on the phone.
+            val settingsLabel = AppKnowledge.openSettingsScreen(ctx, spoken)
+            if (settingsLabel != null) {
+                return CommandResult(true, "تم التنفيذ • شاشة", "فتحت إعدادات $settingsLabel", Success)
+            }
+            // «روح على الواي فاي» while that screen is already open: press the words themselves.
+            if (spoken.length >= 3 && NabdAccessibility.connected()) {
+                val (tok, _) = NabdAccessibility.tapBlocking(spoken)
+                if (tok) {
+                    return CommandResult(true, "تم التنفيذ • دوس", "دوست على «$spoken»", Success)
+                }
             }
             val all = Apps.all(ctx)
             val near = all.filter {

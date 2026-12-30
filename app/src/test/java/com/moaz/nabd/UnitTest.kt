@@ -2,6 +2,7 @@ package com.moaz.nabd
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,5 +76,21 @@ class UnitTest {
     fun modelChoicePrefersFlashLite() {
         val models = listOf("gemini-pro-latest", "gemini-3.5-flash", "gemini-3.5-flash-lite")
         assertEquals("gemini-3.5-flash-lite", Gemini.chooseModel(models))
+    }
+
+    @Test
+    fun heNamesASettingsScreenTheWayHeSpeaksIt() {
+        assertEquals(SettingsScreens.WIFI, SettingsScreens.find("الواي فاي")?.action)
+        assertEquals(SettingsScreens.WIFI, SettingsScreens.find("واي فاي")?.action)
+        assertEquals(SettingsScreens.WIFI, SettingsScreens.find("الشبكة")?.action)
+        assertEquals(SettingsScreens.WIFI, SettingsScreens.find("wi-fi")?.action)
+        assertEquals(SettingsScreens.BLUETOOTH, SettingsScreens.find("البلوتوث")?.action)
+        assertEquals(SettingsScreens.SOUND, SettingsScreens.find("الصوت")?.action)
+        assertEquals(SettingsScreens.DISPLAY, SettingsScreens.find("السطوع")?.action)
+        assertEquals(SettingsScreens.ABOUT, SettingsScreens.find("عن التليفون")?.action)
+        // «افتح الإعدادات على الواي فاي»: the screen part carries the words only.
+        assertEquals(SettingsScreens.WIFI, SettingsScreens.find("على الواي فاي")?.action)
+        assertNull(SettingsScreens.find("واتساب"))
+        assertNull(SettingsScreens.find(""))
     }
 }

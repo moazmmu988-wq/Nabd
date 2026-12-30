@@ -72,4 +72,63 @@ class AccessibilityTest {
         val (bok, bmsg) = NabdAccessibility.backBlocking()
         File(files(), "a11y_back.txt").writeText("ok=$bok msg=$bmsg")
     }
+
+    /**
+     * The knowledge layer, on the device: the Settings actions are the real ones, the app's own
+     * screens can be listed, and «افتح الإعدادات على الواي فاي» really lands on Wi-Fi.
+     */
+    @Test
+    fun theSettingsScreensOpenByName() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        dev.executeShellCommand(
+            "settings put secure enabled_accessibility_services " +
+                "com.moaz.nabd/com.moaz.nabd.NabdAccessibility"
+        )
+        dev.executeShellCommand("settings put secure accessibility_enabled 1")
+        for (i in 0 until 20) {
+            if (NabdAccessibility.connected()) break
+            Thread.sleep(500)
+        }
+        val lines = StringBuilder()
+        lines.appendLine("wifi=" + (SettingsScreens.WIFI == android.provider.Settings.ACTION_WIFI_SETTINGS))
+        lines.appendLine("bluetooth=" + (SettingsScreens.BLUETOOTH == android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+        lines.appendLine("display=" + (SettingsScreens.DISPLAY == android.provider.Settings.ACTION_DISPLAY_SETTINGS))
+        lines.appendLine("apps=" + (SettingsScreens.APPS == android.provider.Settings.ACTION_APPLICATION_SETTINGS))
+        lines.appendLine("about=" + (SettingsScreens.ABOUT == android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS))
+        val icon = AppKnowledge.icon(ctx, "com.android.settings")
+        lines.appendLine("icon=" + (icon != null) + " " + (icon?.width ?: 0) + "x" + (icon?.height ?: 0))
+
+        val settings = Apps.find(ctx, "الإعدادات")
+        lines.appendLine("found=" + (settings?.pkg ?: "none"))
+        val screens = if (settings != null) AppKnowledge.screens(ctx, settings) else emptyList()
+        lines.appendLine("screens=" + screens.size)
+        lines.appendLine("names=" + screens.take(8).joinToString(", ") { it.label })
+        File(files(), "a11y_knowledge.txt").writeText(lines.toString())
+        assertNotNull("the icon did not load", icon)
+        assertNotNull("«الإعدادات» did not resolve to an app", settings)
+
+        val store = Store(ctx)
+        val brain = NabdBrain(ctx, store, TimerController(ctx, store))
+        val r = brain.run("افتح الإعدادات على الواي فاي")
+        File(files(), "a11y_settings_cmd.txt").writeText("ok=${r.ok} title=${r.title} detail=${r.detail}")
+        assertTrue("the screen command did not work: ${r.detail}", r.ok)
+        assertNotNull(
+            "Settings never came to the front",
+            dev.wait(Until.findObject(By.pkg("com.android.settings")), 10_000)
+        )
+        Thread.sleep(1200)
+        shot("a11y_settings.png")
+        val on = NabdAccessibility.readScreenBlocking()
+        File(files(), "a11y_settings_screen.txt").writeText(
+            on.joinToString("\n") { it.text + " | " + it.desc }
+        )
+        assertTrue(
+            "the Wi-Fi screen did not come up, so the action opened something else",
+            on.any { (it.text + " " + it.desc).contains("Wi-Fi", true) || (it.text + " " + it.desc).contains("WiFi", true) }
+        )
+
+        val list = brain.run("شاشات الإعدادات")
+        File(files(), "a11y_settings_list.txt").writeText("ok=${list.ok} detail=${list.detail}")
+        assertTrue("listing the screens failed: ${list.detail}", list.ok)
+    }
 }
