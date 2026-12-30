@@ -285,6 +285,30 @@ class LoopProofTest {
         dev.executeShellCommand("am broadcast -n com.moaz.nabd/.OverlayStopReceiver -a com.moaz.nabd.OVERLAY_STOP")
     }
 
+    /** Two sentences sent in one breath: one shell call, nothing between them. */
+    private fun burst(first: String, second: String) {
+        dev.executeShellCommand(
+            "am broadcast -a com.moaz.nabd.DEBUG_HEARD --es text \"$first\" -n com.moaz.nabd/.DebugHeardReceiver; " +
+                "am broadcast -a com.moaz.nabd.DEBUG_HEARD --es text \"$second\" -n com.moaz.nabd/.DebugHeardReceiver"
+        )
+    }
+
+    /** True when some log line contains every one of these parts. */
+    private fun logHas(vararg parts: String): Boolean =
+        NabdLog.recent(ctx).any { line -> parts.all { line.contains(it) } }
+
+    private fun logCount(part: String): Int = NabdLog.recent(ctx).count { it.contains(part) }
+
+    /** Waits until a log line contains all these parts. */
+    private fun waitLogParts(timeoutMs: Long, vararg parts: String): Boolean {
+        val started = System.currentTimeMillis()
+        while (System.currentTimeMillis() - started < timeoutMs) {
+            if (logHas(*parts)) return true
+            Thread.sleep(100)
+        }
+        return false
+    }
+
     /** Waits for a line with this marker to appear in the on-phone log. */
     private fun waitLog(marker: String, timeoutMs: Long): Boolean {
         val started = System.currentTimeMillis()
@@ -293,5 +317,84 @@ class LoopProofTest {
             Thread.sleep(100)
         }
         return false
+    }
+
+    /**
+     * Two sentences in one breath, which is the worst thing he reported tonight: both were
+     * swallowed, and the orb then sat on «مش سامعك دلوقتي» until he tapped it.
+     *
+     * What this proves: the second is queued rather than dropped, the queued one runs, both are
+     * answered, the orb ends the burst listening, and the next «يا نبض» still opens it — which is
+     * what he does in real use, and what catches a burst that leaves it deaf.
+     *
+     * The queue fix is on `burst-queue` (b90a5ac) and lands in the next published build; on a
+     * build without it this test fails on purpose, and the failure names the sentence that was
+     * lost.
+     */
+    @Test
+    fun c_aBurstOfTwoCommandsIsBothAnsweredAndTheOrbEndsListening() {
+        VoicePrefs.set(ctx, false)
+        NabdLog.clear(ctx)
+        startApp()
+        // After the app is up, in the process that runs the service: the flag is a static.
+        dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_NO_MIC")
+        Thread.sleep(400)
+
+        val toggle = dev.wait(Until.findObject(By.desc("overlay-toggle")), 8_000)
+        assertNotNull("the outside-the-app control is missing", toggle)
+        toggle.click()
+        dev.pressHome()
+        Thread.sleep(1_500)
+        assertNotNull(
+            "the floating orb never appeared over the launcher",
+            dev.wait(Until.findObject(By.desc("overlay-orb:IDLE")), 20_000)
+        )
+
+        inject("يا نبض")
+        assertNotNull("the wake word did not open the orb", waitOrbState("LISTENING", 8_000))
+
+        // Both sentences, one shell call, nothing between them.
+        burst("البطارية كام", "الصوت كام")
+        shot("loop_burst_1_sent.png")
+
+        assertTrue(
+            "the second sentence was dropped instead of queued: no «السطر» line for «الصوت كام»",
+            waitLogParts(5_000, "السطر", "الصوت كام")
+        )
+        assertTrue(
+            "the queued sentence never ran: no «بنفّذ اللي في السطر» line for «الصوت كام»",
+            waitLogParts(25_000, "بنفّذ", "السطر", "الصوت كام")
+        )
+        assertTrue(
+            "the first sentence was never answered",
+            waitLogParts(25_000, "تم", "البطارية كام")
+        )
+        assertTrue(
+            "the second sentence was never answered",
+            waitLogParts(25_000, "تم", "الصوت كام")
+        )
+
+        val settled = waitOrbState("IDLE", 25_000)
+        shot("loop_burst_2_settled.png")
+        note("loop_burst_log.txt", NabdLog.all(ctx))
+        println("NABD-BURST settled_ms=$settled mic_opens=" + logCount("فتح المايك"))
+
+        assertNotNull("the orb never came back to listening after the burst", settled)
+
+        for (phrase in listOf("مش سامعك دلوقتي", "الأمر طول", "كلام جه والدايرة مش شغالة")) {
+            assertTrue("the burst left «$phrase» in the log", !logHas(phrase))
+        }
+        val micOpens = logCount("فتح المايك")
+        assertTrue("the microphone was opened $micOpens times in one burst", micOpens < 10)
+
+        // The strongest form: if the burst left it deaf, this is where it shows.
+        inject("يا نبض")
+        assertNotNull(
+            "the orb did not answer the next «يا نبض» after the burst, so the burst left it deaf",
+            waitOrbState("LISTENING", 8_000)
+        )
+        shot("loop_burst_3_next_wake.png")
+
+        dev.executeShellCommand("am broadcast -n com.moaz.nabd/.OverlayStopReceiver -a com.moaz.nabd.OVERLAY_STOP")
     }
 }
