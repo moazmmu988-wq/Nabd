@@ -90,22 +90,32 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot-save -no-boot-anim -camera-back none
           script: |
             rm -f FAILED
+            adb shell settings put global hide_error_dialogs 1
+            adb shell settings put global window_animation_scale 1.0
+            adb shell settings put global transition_animation_scale 1.0
+            adb shell settings put global animator_duration_scale 1.0
+            adb shell input keyevent 82
+            sleep 25
             adb install -r apks/nabd-debug.apk
             adb install -r apks/nabd-androidTest.apk
             adb shell pm grant com.moaz.nabd android.permission.RECORD_AUDIO
             adb shell am force-stop com.moaz.nabd
+            adb shell input keyevent 4
             adb shell am instrument -w -e class com.moaz.nabd.OrbTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_orb.txt 2>&1 || true
             cat t_orb.txt
             grep -q "OK (" t_orb.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
+            adb shell input keyevent 4
             adb shell am instrument -w -e class com.moaz.nabd.SplashTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_splash.txt 2>&1 || true
             cat t_splash.txt
             grep -q "OK (" t_splash.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
+            adb shell input keyevent 4
             adb shell am instrument -w -e class com.moaz.nabd.GeminiLiveTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_gemini.txt 2>&1 || true
             cat t_gemini.txt
             grep -q "OK (" t_gemini.txt || touch FAILED
             adb shell am force-stop com.moaz.nabd
+            adb shell input keyevent 4
             adb shell am instrument -w -e class com.moaz.nabd.FlowTest com.moaz.nabd.test/androidx.test.runner.AndroidJUnitRunner > t_flow.txt 2>&1 || true
             cat t_flow.txt
             grep -q "OK (" t_flow.txt || touch FAILED
