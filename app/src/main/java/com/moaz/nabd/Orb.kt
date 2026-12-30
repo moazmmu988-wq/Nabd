@@ -301,8 +301,8 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
         // The specular highlight, fixed to the upper left of the glass
         drawOval(
             brush = Brush.radialGradient(
-                0f to Color.White.copy(alpha = 0.34f),
-                0.34f to Color.White.copy(alpha = 0.08f),
+                0f to Color.White.copy(alpha = 0.22f),
+                0.34f to Color.White.copy(alpha = 0.06f),
                 0.62f to Color.Transparent,
                 1f to Color.Transparent,
                 center = Offset(c.x - r * 0.38f, c.y - r * 0.66f),
@@ -586,7 +586,8 @@ fun NabdOrb(
         }
     }
     Canvas(modifier) {
-        val r = min(size.width, size.height) * (PREVIEW_R / 117.2f)
+        // The halo reaches 1.92 of the radius, so the sphere keeps room for it inside the box.
+        val r = min(size.width, size.height) * 0.26f
         drawOrb(frame.value, Offset(size.width / 2f, size.height / 2f), r)
     }
 }

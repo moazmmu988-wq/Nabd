@@ -558,7 +558,7 @@ class OrbView(ctx: Context) : View(ctx) {
         val w = width.toFloat()
         val h = height.toFloat()
         drawScope.draw(Density(1f), LayoutDirection.Rtl, ComposeCanvas(canvas), Size(w, h)) {
-            drawOrb(frame, Offset(w / 2f, h / 2f), min(w, h) * (160f / 536f))
+            drawOrb(frame, Offset(w / 2f, h / 2f), min(w, h) * 0.26f)
         }
         postInvalidateOnAnimation()
     }
