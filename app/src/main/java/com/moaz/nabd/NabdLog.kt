@@ -34,6 +34,16 @@ object NabdLog {
         (0 until arr.length()).map { arr.getString(it) }
     }.getOrDefault(emptyList())
 
+    /**
+     * The orb is always listening and always blinking, and its own chatter used to fill the
+     * three lines «آخر الحركات» shows. Those lines are not actions; these kinds are.
+     */
+    private val NOISE = setOf("دايرة", "ميكروفون", "مؤشر", "صوت", "استثناء", "سمع")
+
+    fun actions(ctx: Context): List<String> = recent(ctx).filter { line ->
+        line.split(" · ", limit = 3).getOrNull(1).orEmpty() !in NOISE
+    }
+
     fun clear(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, "[]").apply()
     }

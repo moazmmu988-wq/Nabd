@@ -184,7 +184,43 @@ class TimerController(private val ctx: Context, private val store: Store) {
     }
 
     /** A new timer. The ones already running keep running. */
+    /**
+     * The saved list is the only truth. The orb and the app each hold a TimerController, and
+     * before this one of them could overwrite the other's timers with a stale copy - which is
+     * why a timer that was running answered «مفيش مؤقت شغال».
+     */
+    private fun reload() {
+        val raw = runCatching { store.loadTimer() }.getOrNull()
+        val fresh = ArrayList<Entry>()
+        val arr = raw?.optJSONArray("list")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                fresh.add(
+                    Entry(
+                        o.optLong("id", i.toLong()),
+                        o.optString("label", "مؤقت نَبْض"),
+                        o.optInt("total"),
+                        o.optLong("endAt"),
+                        o.optInt("remaining"),
+                        o.optBoolean("paused")
+                    )
+                )
+            }
+        } else if (raw != null && raw.has("total")) {
+            fresh.add(
+                Entry(
+                    1L, raw.optString("label", "مؤقت نَبْض"), raw.optInt("total"),
+                    raw.optLong("endAt"), raw.optInt("remaining"), raw.optBoolean("paused")
+                )
+            )
+        }
+        entries.clear()
+        entries.addAll(fresh)
+    }
+
     fun start(secs: Int, name: String): Long {
+        reload()
         val id = System.currentTimeMillis() + entries.size
         entries.add(Entry(id, name, secs, System.currentTimeMillis() + secs * 1000L, secs, false))
         persist()
@@ -194,6 +230,7 @@ class TimerController(private val ctx: Context, private val store: Store) {
     }
 
     fun pause(id: Long) {
+        reload()
         val e = entries.firstOrNull { it.id == id } ?: return
         if (e.paused) return
         e.remaining = left(e)
@@ -203,6 +240,7 @@ class TimerController(private val ctx: Context, private val store: Store) {
     }
 
     fun resume(id: Long) {
+        reload()
         val e = entries.firstOrNull { it.id == id } ?: return
         if (!e.paused) return
         e.endAt = System.currentTimeMillis() + e.remaining * 1000L
@@ -213,6 +251,7 @@ class TimerController(private val ctx: Context, private val store: Store) {
     }
 
     fun cancel(id: Long) {
+        reload()
         entries.removeAll { it.id == id }
         persist()
         refresh()
@@ -220,7 +259,11 @@ class TimerController(private val ctx: Context, private val store: Store) {
     }
 
     fun tick() {
-        if (entries.isEmpty()) return
+        reload()
+        if (entries.isEmpty()) {
+            refresh()
+            return
+        }
         val now = System.currentTimeMillis()
         val finished = ArrayList<Entry>()
         for (e in entries) {
@@ -253,6 +296,21 @@ class TimerController(private val ctx: Context, private val store: Store) {
     fun cancel() {
         val s = shown() ?: return
         cancel(s.id)
+    }
+
+    /** The orb answers without the screen's one-second loop, so it asks the saved list itself. */
+    fun refreshNow() {
+        reload()
+        refresh()
+    }
+
+    /** «كمّل التايمر»: the paused one on show carries on from where it stopped. */
+    fun resumeShown(): NabdTimer? {
+        reload()
+        refresh()
+        val s = timers.firstOrNull { it.paused } ?: return null
+        resume(s.id)
+        return s
     }
 
     private fun left(e: Entry): Int =
@@ -428,6 +486,12 @@ class NabdBrain(
                     "أفكّرك امتى؟ قول «بكرة الساعة 9» أو «بعد ساعة».", Amber
                 )
             val title = cleanReminderTitle(text)
+            if (title.isBlank()) {
+                return CommandResult(
+                    true, "محتاج أعرف",
+                    "أفكّرك بإيه؟ قول «فكرني بكرة الساعة 9 أجيب دوا».", Amber
+                )
+            }
             val id = store.addRem(title, labelFor(at), at)
             Reminders.schedule(ctx, id, title, at)
             return CommandResult(true, "تم التنفيذ • تذكير", "تذكير: $title — ${labelFor(at)}", Amber, undo = {
@@ -451,8 +515,11 @@ class NabdBrain(
 
         // Task
         if (Regex("مهمة|لازم|ضيف").containsMatchIn(text)) {
-            val title = text.replace(Regex("ضيف مهمة|ضيف|مهمة|عاجل|ضروري|لازم"), " ")
-                .replace(Regex("\\s+"), " ").trim().ifEmpty { text }
+            val title = text.replace(Regex("ضيف مهمة|ضيف|مهمة|مهمه|عاجل|ضروري|لازم"), " ")
+                .replace(Regex("\\s+"), " ").trim()
+            if (title.isBlank()) {
+                return CommandResult(true, "محتاج أعرف", "المهمة إيه؟ قول «ضيف مهمة مراجعة».", Amber)
+            }
             val high = Regex("عاجل|ضروري").containsMatchIn(text)
             val id = store.addTask(title, high)
             return CommandResult(true, "تم التنفيذ • مهمة", "مهمة: $title", Gold, undo = {
@@ -831,6 +898,7 @@ class NabdBrain(
         Egyptian.Kind.WAIT_FOR -> waitForWords(step.target)
         Egyptian.Kind.TIMER -> startTimer(step.original)
         Egyptian.Kind.TIMER_CANCEL -> stopTimers()
+        Egyptian.Kind.TIMER_RESUME -> resumeTimer()
         Egyptian.Kind.LOG_LAST -> lastActions()
         Egyptian.Kind.TIMER_LEFT -> timeLeft()
         Egyptian.Kind.REMIND -> addReminder(step.original)
@@ -838,6 +906,7 @@ class NabdBrain(
         Egyptian.Kind.INCOME -> addIncomeNow(step.original)
         Egyptian.Kind.DEBT -> addDebt(step.original)
         Egyptian.Kind.SPEND -> spendSoFar(step.target)
+        Egyptian.Kind.MY_MONEY -> spendSoFar(step.target.ifBlank { "الكل" })
         Egyptian.Kind.MY_TASKS -> myTasks()
         Egyptian.Kind.DONE_TASK -> finishTask(step.target)
         Egyptian.Kind.REPEAT -> repeatLast()
@@ -1016,21 +1085,30 @@ class NabdBrain(
      * something goes wrong he can hear it instead of opening developer options.
      */
     private fun lastActions(): CommandResult {
-        val lines = NabdLog.recent(ctx).take(3)
+        val lines = NabdLog.actions(ctx).take(3)
         if (lines.isEmpty()) return CommandResult(true, "تم التنفيذ • السجل", "مفيش حاجة مسجلة لسه", Amber)
         return CommandResult(true, "تم التنفيذ • السجل", lines.joinToString("\n"), Gold)
     }
 
     /** «وقف المؤقت»: the one on show goes; the others keep running. */
     private fun stopTimers(): CommandResult {
+        timer.refreshNow()
         val shown = timer.timers.firstOrNull { it.running } ?: timer.timers.firstOrNull()
             ?: return CommandResult(true, "تم التنفيذ • مؤقت", "مفيش مؤقت شغال", Amber)
         timer.cancel(shown.id)
         return CommandResult(true, "تم التنفيذ • مؤقت", "وقفت ${shown.label}", Success)
     }
 
+    /** «كمّل التايمر»: the paused one carries on. */
+    private fun resumeTimer(): CommandResult {
+        val resumed = timer.resumeShown()
+            ?: return CommandResult(true, "تم التنفيذ • مؤقت", "مفيش مؤقت واقف أكملّه", Amber)
+        return CommandResult(true, "تم التنفيذ • مؤقت", "كمّلت ${resumed.label}", Success)
+    }
+
     /** «فاضل كام على المؤقت»: the countdown itself, named, for every timer running. */
     private fun timeLeft(): CommandResult {
+        timer.refreshNow()
         val all = timer.timers
         if (all.isEmpty()) return CommandResult(true, "تم التنفيذ • مؤقت", "مفيش مؤقت شغال", Amber)
         val said = all.joinToString("، ") { t ->
@@ -1049,6 +1127,12 @@ class NabdBrain(
                 "أفكّرك امتى؟ قول «بكرة الساعة 9» أو «بعد ساعة».", Amber
             )
         val title = cleanReminderTitle(text)
+        if (title.isBlank()) {
+            return CommandResult(
+                true, "محتاج أعرف",
+                "أفكّرك بإيه؟ قول «فكرني بكرة الساعة 9 أجيب دوا».", Amber
+            )
+        }
         val twin = store.rems.firstOrNull {
             Apps.squash(it.title) == Apps.squash(title) && kotlin.math.abs(it.at - at) < 60_000L
         }
@@ -1076,13 +1160,33 @@ class NabdBrain(
     }
 
     private fun addTaskNow(text: String): CommandResult {
-        val title = text.replace(Regex("ضيف مهمة|ضيفلي|ضيف|مهمة|عاجل|ضروري|لازم"), " ")
-            .replace(Regex("\\s+"), " ").trim().ifEmpty { text }
+        val title = text.replace(Regex("ضيف مهمة|ضيفلي|ضيف|مهمة|مهمه|عاجل|ضروري|لازم"), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        if (title.isBlank()) {
+            return CommandResult(true, "محتاج أعرف", "المهمة إيه؟ قول «ضيف مهمة مراجعة».", Amber)
+        }
         val high = Regex("عاجل|ضروري").containsMatchIn(text)
         val id = store.addTask(title, high)
         return CommandResult(true, "تم التنفيذ • مهمة", "مهمة: $title", Gold, undo = {
             store.delete("task", id)
         })
+    }
+
+    /**
+     * A permission this app cannot show a dialog for from a service: it opens the app, and the
+     * app asks the moment it resumes (its own hook looks for a call in the log). Saying no is a
+     * normal answer - the number is still there to be said out loud.
+     */
+    private fun askForPermission(what: String, name: String): CommandResult {
+        PermAsk.need(ctx, PermAsk.CONTACTS)
+        val i = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { ctx.startActivity(i) }
+        return CommandResult(
+            true, "محتاج إذن",
+            "محتاج إذن $what عشان ألاقي رقم «$name». فتحتلك التطبيق - وافق على الإذن وأنا أتصل.",
+            Amber
+        )
     }
 
     private fun placeCall(text: String): CommandResult {
@@ -1098,11 +1202,12 @@ class NabdBrain(
         if (name.isBlank()) {
             return CommandResult(true, "محتاج أعرف", "أكلّم مين؟ قول «اتصل بـ ماما» أو الرقم.", Amber)
         }
+        if (!Device.canReadContacts(ctx)) return askForPermission("جهات الاتصال", name)
         val number = runCatching { Device.numberFor(ctx, name) }.getOrNull()
         if (number == null) {
             return CommandResult(
                 true, "محتاج أعرف",
-                "مش عارف رقم «$name». قول الرقم نفسه وأنا أتصل، أو خلي التطبيق يقرا جهات الاتصال.",
+                "مش لاقي «$name» في جهات الاتصال. قول الرقم نفسه وأنا أتصل.",
                 Amber
             )
         }
@@ -1115,17 +1220,21 @@ class NabdBrain(
      * sent in his name until he says yes, and even then the last press is his.
      */
     private fun prepareMessage(contact: String, message: String): CommandResult {
+        if (!whatsAppHere()) {
+            return CommandResult(false, "مقدرتش أفتح", "واتساب مش متثبت على الجهاز، فمش هينفع أجهّز رسالة.", Danger)
+        }
         if (contact.isBlank()) {
             return CommandResult(true, "محتاج أعرف", "أبعت لمين؟ قول «ابعت واتساب لروري إني جاي».", Amber)
         }
         if (message.isBlank()) {
             return CommandResult(true, "محتاج أعرف", "أقول له إيه؟ قول الرسالة بعد الاسم.", Amber)
         }
+        if (!Device.canReadContacts(ctx)) return askForPermission("جهات الاتصال", contact)
         val number = runCatching { Device.numberFor(ctx, contact) }.getOrNull()
         if (number == null) {
             return CommandResult(
                 true, "محتاج أعرف",
-                "مش عارف رقم «$contact». قول الرقم وأنا أجهّز الرسالة، أو خلي التطبيق يقرا جهات الاتصال.",
+                "مش لاقي «$contact» في جهات الاتصال. قول الرقم وأنا أجهّز الرسالة.",
                 Amber
             )
         }
@@ -1169,7 +1278,7 @@ class NabdBrain(
         return if (openWhatsApp(number)) {
             CommandResult(true, "تم التنفيذ • واتساب", "فتحت واتساب", Success)
         } else {
-            CommandResult(false, "لم أفهم الأمر بدقة", "واتساب مش متثبت على الجهاز", Danger)
+            CommandResult(false, "مقدرتش أفتح", "واتساب مش متثبت على الجهاز", Danger)
         }
     }
 
@@ -1480,28 +1589,8 @@ class NabdBrain(
     }
 
     /** The hour and the minute he said, or null when he did not say one. */
-    private fun hourAndMinute(text: String): Pair<Int, Int>? {
-        var hour = -1
-        var minute = 0
-        Regex("الساعة\\s*(\\d{1,2})(?::(\\d{1,2}))?").find(text)?.let {
-            hour = it.groupValues[1].toInt()
-            if (it.groupValues[2].isNotEmpty()) minute = it.groupValues[2].toInt()
-        } ?: Regex("(\\d{1,2}):(\\d{2})").find(text)?.let {
-            hour = it.groupValues[1].toInt()
-            minute = it.groupValues[2].toInt()
-        } ?: Regex("(?:الساعة|الساعه)\\s*(\\d{1,2})").find(text)?.let {
-            hour = it.groupValues[1].toInt()
-        }
-        if (hour < 0) return null
-        if (Regex("بالليل|مساء|العصر|المغرب|بعد الضهر").containsMatchIn(text) && hour < 12) hour += 12
-        if (Regex("الصبح|صباح|الفجر").containsMatchIn(text) && hour == 12) hour = 0
-        if (Regex("ونص|و نص").containsMatchIn(text) && hour >= 0) minute = 30
-        if (Regex("الا ربع|إلا ربع").containsMatchIn(text) && hour >= 0) {
-            hour = if (hour == 0) 23 else hour - 1
-            minute = 45
-        }
-        return hour.coerceIn(0, 23) to minute.coerceIn(0, 59)
-    }
+    /** The clock reading, in the parser where it can be tested: null is «he did not say a time». */
+    private fun hourAndMinute(text: String): Pair<Int, Int>? = Egyptian.clockTime(text)
 
     private fun labelFor(at: Long): String {
         val cal = Calendar.getInstance().apply { timeInMillis = at }
@@ -1524,16 +1613,8 @@ class NabdBrain(
             ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
     }
 
-    private fun cleanReminderTitle(text: String): String {
-        val t = text
-            .replace(Regex("فكرني|ذكرني|فكّرني|تذكير"), " ")
-            .replace(Regex("بكرة|بعد بكرة|النهاردة|اليوم"), " ")
-            .replace(Regex("الساعة\\s*\\d{1,2}(:\\d{2})?"), " ")
-            .replace(Regex("الصبح|بالليل|مساء|العصر"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        return t.ifEmpty { "تذكير جديد" }
-    }
+    /** In the parser, where it can be tested: empty means «he only said a time». */
+    private fun cleanReminderTitle(text: String): String = Egyptian.reminderSubject(text)
 
     // ---- device actions --------------------------------------------------
 
@@ -1542,7 +1623,14 @@ class NabdBrain(
         runCatching { ctx.startActivity(i) }
     }
 
+    /** WhatsApp itself, not a browser that happens to answer the link. */
+    private fun whatsAppHere(): Boolean = runCatching {
+        ctx.packageManager.getLaunchIntentForPackage("com.whatsapp") != null ||
+            runCatching { ctx.packageManager.getPackageInfo("com.whatsapp", 0) }.isSuccess
+    }.getOrDefault(false)
+
     private fun openWhatsApp(number: String?, text: String? = null): Boolean {
+        if (!whatsAppHere()) return false
         var url = if (number != null) "https://wa.me/$number" else "https://wa.me/"
         if (!text.isNullOrBlank()) {
             url += "?text=" + runCatching { java.net.URLEncoder.encode(text, "UTF-8") }.getOrDefault("")
