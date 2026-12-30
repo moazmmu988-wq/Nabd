@@ -190,35 +190,9 @@ class NabdBrain(
      * Numbers the way he says them: «مية وخمسين» is 150, «تلتمية» is 300, «خمسة وسبعين» is 75.
      * The recogniser rarely writes digits, so the words have to add up.
      */
-    private val NUM_WORDS = mapOf(
-        "صفر" to 0, "واحد" to 1, "واحدة" to 1, "اتنين" to 2, "اثنين" to 2, "تونة" to 2,
-        "تلاتة" to 3, "تلات" to 3, "ثلاثة" to 3, "اربعة" to 4, "أربعة" to 4, "خمسة" to 5,
-        "ستة" to 6, "سبعة" to 7, "تمانية" to 8, "ثمانية" to 8, "تسعة" to 9, "عشرة" to 10,
-        "حداشر" to 11, "احداشر" to 11, "اتناشر" to 12, "تلاتاشر" to 13, "اربعتاشر" to 14,
-        "خمستاشر" to 15, "ستاشر" to 16, "سبعتاشر" to 17, "تمنتاشر" to 18, "تسعتاشر" to 19,
-        "عشرين" to 20, "تلاتين" to 30, "ثلاثين" to 30, "اربعين" to 40, "خمسين" to 50,
-        "ستين" to 60, "سبعين" to 70, "تمانين" to 80, "تسعين" to 90,
-        "مية" to 100, "ميه" to 100, "ميتين" to 200, "تلتمية" to 300, "تلتميه" to 300,
-        "ربعمية" to 400, "خمسمية" to 500, "خمسميه" to 500, "ستمية" to 600, "سبعمية" to 700,
-        "تمنمية" to 800, "تسعمية" to 900, "ألف" to 1000, "الف" to 1000, "ألفين" to 2000
-    )
-
-    /** Adds up the words in the sentence: hundreds + tens + units, or null when there is none. */
-    fun wordsToNumber(text: String): Int? {
-        val tokens = text.split(Regex("[\\s،,.]+"))
-        var total = 0
-        var seen = false
-        for (t in tokens) {
-            val n = NUM_WORDS[t] ?: continue
-            seen = true
-            total += n
-        }
-        return if (seen) total else null
-    }
-
     private fun wordsNumber(s: String): Int? = when {
         s.contains("نص ساعة") -> 30
-        else -> wordsToNumber(s)
+        else -> Numbers.toInt(s)
     }
 
     /**
@@ -247,6 +221,7 @@ class NabdBrain(
         // Timer
         if (Regex("تايمر|مؤقت|عاير|عدّاد|عداد").containsMatchIn(text)) {
             val secs = parseDuration(text)
+                ?: return CommandResult(false, "تقصد إيه؟", "المؤقت كام دقيقة؟ قول مثلاً: تايمر 3 دقايق للشاي.", Amber)
             val name = if (text.contains("شاي")) "مؤقت الشاي" else "مؤقت نَبْض"
             timer.start(secs, name)
             val mins = if (secs % 60 == 0) "${secs / 60} دقائق" else "$secs ثانية"
@@ -268,6 +243,7 @@ class NabdBrain(
         // Expense
         if (Regex("دفعت|صرفت|اشتريت|حسبت").containsMatchIn(text)) {
             val amount = parseAmount(text)
+                ?: return CommandResult(false, "تقصد إيه؟", "دفعت كام؟ قول مثلاً: دفعت 50 جنيه بنزين.", Amber)
             val cat = category(text)
             val note = text.replace(Regex("دفعت|صرفت|اشتريت|جنيه|ج\\.م|بـ|على|في|\\d+"), " ")
                 .replace(Regex("\\s+"), " ").trim().ifEmpty { cat }
@@ -295,11 +271,14 @@ class NabdBrain(
         }
 
         // Open an app
-        if (Regex("افتح|شغّل|شغل|ادخل|دخل").containsMatchIn(text)) {
+        if (Regex("افتح|شغّل|شغل|ادخل|دخل|روح على|وديني|هاتلي|شوف").containsMatchIn(text)) {
             val spoken = text
-                .replace(Regex("افتح|شغّل|شغل|ادخل|دخل|تطبيق|برنامج|لي|لى"), " ")
+                .replace(Regex("افتحلي|افتح|شغّلي|شغّل|شغل|ادخل على|ادخل|دخل|روح على|وديني|هاتلي|شوف|تطبيق|برنامج|لي|لى"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
+            if (spoken.isBlank()) {
+                return CommandResult(false, "تقصد إيه؟", "أفتح إيه؟ قول اسم التطبيق بعد «افتح».", Amber)
+            }
             val app = Apps.find(ctx, spoken)
             if (app != null && Apps.open(ctx, app)) {
                 return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت " + app.label, Success)
@@ -372,24 +351,31 @@ class NabdBrain(
             else CommandResult(false, "لم أفهم الأمر بدقة", "واتساب مش متثبت على الجهاز", Danger)
         }
 
+        if (text.split(Regex("\\s+")).size <= 1) {
+            return CommandResult(false, "تقصد إيه؟", "مش فاهم «$text» لوحدها. قول مثلاً: دفعت 50 جنيه قهوة، أو افتح واتساب.", Amber)
+        }
         return CommandResult(false, "لم أفهم الأمر بدقة", "جرّب: دفعت 150 جنيه قهوة، أو فكرني بكرة الساعة 9", Danger)
     }
 
     // ---- parsing ---------------------------------------------------------
 
-    private fun parseDuration(text: String): Int {
+    /** null when he did not say how long. */
+    private fun parseDuration(text: String): Int? {
         Regex("(\\d+)\\s*(دقيقة|دقايق|دقائق|د)").find(text)?.let { return it.groupValues[1].toInt() * 60 }
         Regex("(\\d+)\\s*(ثانية|ثواني|ث)").find(text)?.let { return it.groupValues[1].toInt() }
         Regex("(\\d+)\\s*(ساعة|ساعات|س)").find(text)?.let { return it.groupValues[1].toInt() * 3600 }
-        wordsNumber(text)?.let { if (text.contains("نص ساعة")) return it * 60 }
+        if (text.contains("نص ساعة")) return 30 * 60
+        if (text.contains("ربع ساعة")) return 15 * 60
+        wordsNumber(text)?.let { n -> return if (text.contains("ساعة")) n * 3600 else n * 60 }
         Regex("(\\d+)").find(text)?.let { return it.groupValues[1].toInt() * 60 }
-        return 180
+        return null
     }
 
-    private fun parseAmount(text: String): Int {
+    /** null when he did not say a number: a made-up amount is worse than a question. */
+    private fun parseAmount(text: String): Int? {
         wordsNumber(text)?.let { return it }
         Regex("(\\d+)").find(text)?.let { return it.groupValues[1].toInt() }
-        return 100
+        return null
     }
 
     private fun category(text: String): String = when {
@@ -405,7 +391,7 @@ class NabdBrain(
         val now = System.currentTimeMillis()
         // «بعد ساعة» and «بعد ربع ساعة» are relative to now, not to nine in the morning.
         if (text.contains("بعد")) {
-            val n = wordsToNumber(text) ?: 0
+            val n = Numbers.toInt(text) ?: 0
             val minutes = when {
                 text.contains("نص ساعة") -> 30
                 text.contains("ربع ساعة") -> 15

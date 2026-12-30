@@ -22,7 +22,10 @@ object WakeWord {
     fun matches(raw: String): Boolean {
         val n = normalize(raw)
         if (n.contains("يانبض") || n.contains("يانبظ") || n.contains("يانبد")) return true
-        return n.startsWith("يا") && (n.contains("نبض") || n.contains("نبظ") || n.contains("نبد"))
+        if (n.startsWith("يا") && (n.contains("نبض") || n.contains("نبظ") || n.contains("نبد"))) return true
+        // He also calls it by its name alone: «نبض» at the start of what he says is the wake word,
+        // while a sentence that merely mentions نبض in the middle is not.
+        return n.startsWith("نبض") || n.startsWith("نبظ") || n.startsWith("نبد")
     }
 
     /** A command said in the same breath («يا نبض دفعت ٥٠ جنيه») keeps everything after the phrase. */

@@ -1,6 +1,7 @@
 package com.moaz.nabd
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,6 +39,26 @@ class UnitTest {
         assertEquals("", Apps.norm("افتح"))
         // «ال» at the start is not a word to match on.
         assertTrue(Apps.norm("الكاميرا").contains("كاميرا"))
+    }
+
+    @Test
+    fun numbersAddUpTheWayHeSaysThem() {
+        assertEquals(150, Numbers.toInt("دفعت مية وخمسين جنيه قهوة"))
+        assertEquals(300, Numbers.toInt("تلتمية"))
+        assertEquals(75, Numbers.toInt("خمسة وسبعين"))
+        assertEquals(250, Numbers.toInt("ميتين وخمسين"))
+        assertEquals(1000, Numbers.toInt("ألف"))
+        assertEquals(null, Numbers.toInt("دفعت قهوة"))
+    }
+
+    @Test
+    fun theBareNameWakesItAndAMentionDoesNot() {
+        assertTrue(WakeWord.matches("نبض"))
+        assertTrue(WakeWord.matches("نبض افتح واتساب"))
+        assertTrue(WakeWord.matches("يا نبض"))
+        assertFalse(WakeWord.matches("قلبي فيه نبض"))
+        assertFalse(WakeWord.matches("دفعت خمسين جنيه"))
+        assertEquals("افتح واتساب", WakeWord.command("نبض افتح واتساب"))
     }
 
     @Test
