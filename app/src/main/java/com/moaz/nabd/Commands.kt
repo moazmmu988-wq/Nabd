@@ -371,6 +371,30 @@ class NabdBrain(
             return CommandResult(true, "تم التنفيذ • حالة الفون", Device.state(ctx), Gold)
         }
 
+        // ---- his notifications ----
+        if (Regex("الاشعارات|الإشعارات|اشعارات|إشعارات|في حاجه جديده|ايه الجديد").containsMatchIn(text)) {
+            if (Regex("اقفل|امسح|شيل|مسح|قفل").containsMatchIn(text)) {
+                if (!NabdNotifications.enabled(ctx)) {
+                    return CommandResult(
+                        false, "محتاج إذن الإشعارات",
+                        "دوس على «إشعارات الفون» في الرئيسية وشغّله مرة واحدة، وبعدها أقدر أقراها وأقفلها.",
+                        Danger
+                    )
+                }
+                val ok = NabdNotifications.clearAll()
+                return CommandResult(ok, if (ok) "تم التنفيذ • إشعارات" else "مقدرتش", if (ok) "قفلت الإشعارات" else "مقدرتش أقفل الإشعارات", if (ok) Success else Danger)
+            }
+            if (!NabdNotifications.enabled(ctx)) {
+                return CommandResult(
+                    false, "محتاج إذن الإشعارات",
+                    "دوس على «إشعارات الفون» في الرئيسية وشغّله مرة واحدة، وبعدها أقدر أقولك عندك إيه.",
+                    Danger
+                )
+            }
+            val items = NabdNotifications.list(ctx)
+            return CommandResult(true, "تم التنفيذ • إشعارات", NabdNotifications.summary(items), Gold)
+        }
+
         // ---- the screen: one step at a time ----
         fun controlOff() = CommandResult(
             false, "محتاج إذن التحكم",

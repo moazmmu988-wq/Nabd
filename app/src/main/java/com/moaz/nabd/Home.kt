@@ -307,6 +307,7 @@ fun HomeTab(
     overlayOn: Boolean = false,
     voiceOn: Boolean = true,
     controlOn: Boolean = false,
+    notifyOn: Boolean = false,
     onOrbTap: () -> Unit,
     onCommand: (String) -> Unit,
     onUndo: () -> Unit,
@@ -314,6 +315,7 @@ fun HomeTab(
     onToggleOverlay: () -> Unit = {},
     onToggleVoice: () -> Unit = {},
     onToggleControl: () -> Unit = {},
+    onToggleNotify: () -> Unit = {},
     frozenOrbMs: Long? = null
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
@@ -351,6 +353,12 @@ fun HomeTab(
                 desc = "control-toggle",
                 active = controlOn,
                 onClick = onToggleControl
+            )
+            ActionChip(
+                label = if (notifyOn) "🔔 الإشعارات متاحة" else "🔔 إشعارات الفون",
+                desc = "notify-toggle",
+                active = notifyOn,
+                onClick = onToggleNotify
             )
         }
 

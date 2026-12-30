@@ -1,0 +1,102 @@
+package com.moaz.nabd
+
+import android.app.Notification
+import android.content.Context
+import android.content.Intent
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+
+/**
+ * His notifications, read through the one door Android gives an app for that. He turns it on
+ * himself, once, and the app says plainly when it is not on instead of answering nothing.
+ */
+class NabdNotifications : NotificationListenerService() {
+
+    override fun onListenerConnected() {
+        live = this
+        runCatching { NabdLog.record(this, "إشعارات", "الوصول للإشعارات اتوصل") }
+    }
+
+    override fun onListenerDisconnected() {
+        if (live === this) live = null
+    }
+
+    override fun onDestroy() {
+        if (live === this) live = null
+        super.onDestroy()
+    }
+
+    data class Item(val app: String, val title: String, val text: String, val key: String, val pkg: String)
+
+    companion object {
+        @Volatile private var live: NabdNotifications? = null
+
+        fun connected(): Boolean = live != null
+
+        /** The system's own list of who may read notifications: his phone's answer, not ours. */
+        fun enabled(ctx: Context): Boolean {
+            val flat = runCatching {
+                android.provider.Settings.Secure.getString(
+                    ctx.contentResolver, "enabled_notification_listeners"
+                )
+            }.getOrNull().orEmpty()
+            return flat.contains(ctx.packageName)
+        }
+
+        fun openSettings(ctx: Context) {
+            val i = Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { ctx.startActivity(i) }
+                .onFailure {
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(android.provider.Settings.ACTION_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+        }
+
+        /** The notifications that are on the screen right now, newest first. */
+        fun list(ctx: Context): List<Item> {
+            val s = live ?: return emptyList()
+            val raw = runCatching { s.activeNotifications }.getOrDefault(emptyArray())
+            return raw.filter { it.packageName != s.packageName }
+                .sortedByDescending { it.postTime }
+                .map { snb ->
+                    val e = snb.notification.extras
+                    val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                    val text = (e.getCharSequence(Notification.EXTRA_TEXT)
+                        ?: e.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()
+                    Item(appLabel(ctx, snb.packageName), title, text, snb.key, snb.packageName)
+                }
+                .filter { it.title.isNotBlank() || it.text.isNotBlank() }
+        }
+
+        private fun appLabel(ctx: Context, pkg: String): String = runCatching {
+            val pm = ctx.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+
+        /** «اقفل الإشعارات»: the ones that are showing go away. */
+        fun clearAll(): Boolean {
+            val s = live ?: return false
+            return runCatching { s.cancelAllNotifications(); true }.getOrDefault(false)
+        }
+
+        fun dismiss(key: String): Boolean {
+            val s = live ?: return false
+            return runCatching { s.cancelNotification(key); true }.getOrDefault(false)
+        }
+
+        fun summary(items: List<Item>, limit: Int = 3): String {
+            if (items.isEmpty()) return "مفيش إشعارات على الشاشة"
+            val head = items.take(limit).joinToString("، ") { it ->
+                val who = listOf(it.title, it.text).filter { t -> t.isNotBlank() }.joinToString(": ")
+                if (who.isBlank()) it.app else it.app + " — " + who
+            }
+            val more = if (items.size > limit) " وكمان ${items.size - limit}" else ""
+            return "عندك ${items.size} إشعار: $head$more"
+        }
+    }
+}

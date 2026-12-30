@@ -166,6 +166,7 @@ fun NabdRoot() {
     var overlayOn by remember { mutableStateOf(OverlayService.isRunning()) }
     var voiceOn by remember { mutableStateOf(VoicePrefs.enabled(ctx)) }
     var controlOn by remember { mutableStateOf(NabdAccessibility.enabled(ctx)) }
+    var notifyOn by remember { mutableStateOf(NabdNotifications.enabled(ctx)) }
     var askControl by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -185,6 +186,7 @@ fun NabdRoot() {
                 store.reload()
                 overlayOn = OverlayService.isRunning()
                 controlOn = NabdAccessibility.enabled(ctx)
+                notifyOn = NabdNotifications.enabled(ctx)
             }
         }
         lifecycle.addObserver(obs)
@@ -250,6 +252,7 @@ fun NabdRoot() {
                     overlayOn = overlayOn,
                     voiceOn = voiceOn,
                     controlOn = controlOn,
+                    notifyOn = notifyOn,
                     onOrbTap = onOrbTap,
                     onCommand = { session.handle(it) },
                     onUndo = { session.undo() },
@@ -263,6 +266,7 @@ fun NabdRoot() {
                         VoicePrefs.set(ctx, voiceOn)
                         if (!voiceOn) speaker.stop()
                     },
+                    onToggleNotify = { NabdNotifications.openSettings(ctx) },
                     onToggleControl = {
                         // Never enabled from inside the app: he turns it on in the phone's own
                         // settings after reading what it does.
