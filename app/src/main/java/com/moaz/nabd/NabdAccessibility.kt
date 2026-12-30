@@ -130,12 +130,32 @@ class NabdAccessibility : AccessibilityService() {
     // ---- acting ------------------------------------------------------------
 
     /** Move the cursor to the spot, then tap it. One step, on its own. */
-    fun tapByText(text: String, onResult: (Boolean, String) -> Unit) {
+    fun tapByText(text: String, onResult: (Boolean, String) -> Unit) = lookFor(text, 0, onResult)
+
+    /**
+     * The thing may be a swipe further down, so it is looked for page by page before saying no.
+     * Each attempt is its own post on the main thread: nothing here blocks the app.
+     */
+    private fun lookFor(text: String, pages: Int, onResult: (Boolean, String) -> Unit) {
         val node = findNode(text)
         if (node == null) {
+            val root = runCatching { rootInActiveWindow }.getOrNull()
+            val scroller = firstScrollable(root, 0)
+            val moved = if (scroller != null && pages < 4) {
+                runCatching { scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }
+                    .getOrDefault(false)
+            } else false
+            if (moved) {
+                main.postDelayed({ runCatching { lookFor(text, pages + 1, onResult) } }, 350)
+                return
+            }
             val dm = resources.displayMetrics
             showMiss(dm.widthPixels / 2f, dm.heightPixels / 2f)
-            onResult(false, "مش لاقي حاجة اسمها $text على الشاشة")
+            onResult(
+                false,
+                if (pages > 0) "مش لاقي «$text» بعد ما نزلت $pages صفحة"
+                else "مش لاقي حاجة اسمها $text على الشاشة"
+            )
             return
         }
         val r = Rect()
@@ -210,6 +230,26 @@ class NabdAccessibility : AccessibilityService() {
             if (hit != null) return hit
         }
         return null
+    }
+
+    /** «استنى لحد ما يظهر»: it watches the screen for the thing, then says it is there. */
+    fun waitFor(text: String, timeoutMs: Long, onResult: (Boolean, String) -> Unit) {
+        val started = android.os.SystemClock.uptimeMillis()
+        fun tick() {
+            val node = findNode(text)
+            if (node != null) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                onResult(true, "«$text» ظهر على الشاشة")
+                return
+            }
+            if (android.os.SystemClock.uptimeMillis() - started > timeoutMs) {
+                onResult(false, "«$text» مجاش في ${timeoutMs / 1000} ثانية")
+                return
+            }
+            main.postDelayed({ runCatching { tick() } }, 300)
+        }
+        tick()
     }
 
     /** One page at a time, on whatever scrolls. */
@@ -324,7 +364,7 @@ class NabdAccessibility : AccessibilityService() {
             return out
         }
 
-        fun tapBlocking(text: String, timeoutMs: Long = 4_000): Pair<Boolean, String> {
+        fun tapBlocking(text: String, timeoutMs: Long = 9_000): Pair<Boolean, String> {
             val s = live ?: return false to "التحكم مش متشغّل"
             var res: Pair<Boolean, String> = false to "مفيش رد من التحكم"
             val latch = java.util.concurrent.CountDownLatch(1)
@@ -354,6 +394,17 @@ class NabdAccessibility : AccessibilityService() {
                 runCatching { s.goBack { ok, msg -> res = ok to msg; latch.countDown() } }
             }
             runCatching { latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            return res
+        }
+
+        fun waitForBlocking(text: String, timeoutMs: Long): Pair<Boolean, String> {
+            val s = live ?: return false to "التحكم مش متشغّل"
+            var res: Pair<Boolean, String> = false to "مفيش رد من التحكم"
+            val latch = java.util.concurrent.CountDownLatch(1)
+            s.main.post {
+                runCatching { s.waitFor(text, timeoutMs) { ok, msg -> res = ok to msg; latch.countDown() } }
+            }
+            runCatching { latch.await(timeoutMs + 2_000, java.util.concurrent.TimeUnit.MILLISECONDS) }
             return res
         }
 

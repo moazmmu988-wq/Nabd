@@ -382,6 +382,15 @@ class NabdBrain(
             return CommandResult(ok, if (ok) "تم التنفيذ • طلوع" else "مقدرتش أطلع", msg, if (ok) Success else Danger)
         }
 
+        // «استنى لحد ما ... يظهر»
+        val wait = Regex("^(?:استنى|استنّى|انتظر|استنا)\\s+(?:لحد ما\\s+|لما\\s+|حتى\\s+)?(.+?)\\s*(?:يظهر|تظهر|تطلع|يطلع)?$").find(text)
+        if (wait != null && wait.groupValues[1].isNotBlank()) {
+            if (!NabdAccessibility.connected()) return controlOff()
+            val target = wait.groupValues[1].trim()
+            val (ok, msg) = NabdAccessibility.waitForBlocking(target, 10_000)
+            return CommandResult(ok, if (ok) "تم التنفيذ • استنى" else "مجاش", msg, if (ok) Success else Amber)
+        }
+
         // «اكتب ...» or «اكتب في خانة البحث ...»
         val write = Regex("^(?:اكتبلي|اكتب|أكتب)\\s+(.+)$").find(text)
         if (write != null) {
