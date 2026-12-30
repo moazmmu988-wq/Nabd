@@ -8,7 +8,9 @@ import androidx.test.uiautomator.Until
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.FixMethodOrder
 import org.junit.Test
+import org.junit.runners.MethodSorters
 import org.junit.runner.RunWith
 import java.io.File
 
@@ -24,6 +26,7 @@ import java.io.File
  * in through the debug receiver, exactly where a real recognition result would arrive.
  */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class LoopProofTest {
 
     private val dev: UiDevice
@@ -59,7 +62,7 @@ class LoopProofTest {
     }
 
     @Test
-    fun theLoopComesBackAfterACommand() {
+    fun a_theLoopComesBackAfterACommand() {
         // No voice in the test: the turn must come back on the command alone, not on audio.
         VoicePrefs.set(ctx, false)
         NabdLog.clear(ctx)
@@ -113,7 +116,7 @@ class LoopProofTest {
     }
 
     @Test
-    fun theCursorGoesToTheElementAndTheTapLands() {
+    fun b_theCursorGoesToTheElementAndTheTapLands() {
         dev.executeShellCommand(
             "settings put secure enabled_accessibility_services " +
                 "com.moaz.nabd/com.moaz.nabd.NabdAccessibility"
