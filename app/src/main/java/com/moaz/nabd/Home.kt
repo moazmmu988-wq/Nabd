@@ -755,6 +755,9 @@ fun HomeTab(
         // Nothing from the last command stays on screen while a new one is running: the card is
         // the answer to what he just asked, so it appears when there is an answer again.
         if (result != null && !orbState.inFlight) ResultCard(result, onUndo)
+        // The three numbers are what he opens the app for: today's spending, what is still open,
+        // what is coming. They come before the history, and above the fold on the first screen.
+        KpiRow(store)
         // History is a different thing from the answer: it says what he said, and it can be said
         // again with one press.
         //
@@ -787,9 +790,8 @@ fun HomeTab(
         CommandPill(onCommand)
         FrequentApps(frequentApps) { onCommand("افتح " + it) }
         ChipRow(onCommand)
-        KpiRow(store)
         PrivacyCard { showPrivacy = true }
-        Spacer(Modifier.height(110.dp))
+        Spacer(Modifier.height(DOCK_CLEARANCE))
     }
     if (showLog) LogSheet(onClose = { showLog = false })
     if (showPrivacy) PrivacySheet(onClose = { showPrivacy = false })
@@ -858,7 +860,7 @@ fun ExpensesTab(store: Store) {
                 }
             }
         }
-        Spacer(Modifier.height(110.dp))
+        Spacer(Modifier.height(DOCK_CLEARANCE))
     }
 }
 
@@ -913,14 +915,32 @@ fun AgendaTab(store: Store) {
                 }
             }
         }
-        Spacer(Modifier.height(110.dp))
+        Spacer(Modifier.height(DOCK_CLEARANCE))
     }
 }
+
+/**
+ * The room every scrolling page must leave at its bottom for the dock, so the last card clears it
+ * when the page is scrolled all the way down.
+ *
+ * The dock is a pill of about 44dp with 12dp above and below it: 68dp in all, and the floating
+ * circle above that on a phone with a tall navigation bar. This is that plus a margin, and it is
+ * one number used by all three tabs: a card added to the end of a page cannot end up sitting
+ * behind the dock, because the page does not decide this for itself any more.
+ */
+val DOCK_CLEARANCE = 110.dp
 
 @Composable
 fun Dock(tab: Int, onTab: (Int) -> Unit) {
     val shape = RoundedCornerShape(50)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        // The page scrolls under the dock, so its cards used to be visible in the gaps around the
+        // pill and below it: a card sliced in half by the bar reads as a broken screen. The page
+        // now fades into the background it came from before it gets there.
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(104.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Obsidian)))
+        )
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth()
                 .clip(shape).background(DockFill)
