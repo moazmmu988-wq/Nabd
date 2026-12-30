@@ -26,12 +26,30 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** The six states the preview exposes. */
+/**
+ * Every state the orb can be in, and the words that go with it. Nine, not six: «listening» and
+ * «hearing him» are different things to a man looking at it from across a room, and so are
+ * «thinking», «acting on the screen» and «waiting for his tap».
+ *
+ * Who sets which one (the orb only draws them; it never decides them):
+ *  - IDLE      awake and quiet: the microphone is open for «يا نبض», and nothing else is happening.
+ *  - LISTENING the wake word was heard and the microphone is waiting for the command itself.
+ *  - HEARING   the microphone is open and speech is arriving right now.
+ *  - THINKING  it has the words and is working out what to do.
+ *  - ACTING    it is touching the screen: moving, tapping, scrolling, typing.
+ *  - SPEAKING  it is saying the answer out loud.
+ *  - WAITING   it needs him: press the place it should learn, or answer.
+ *  - SUCCESS   the thing he asked for was done.
+ *  - ERROR     it could not do it.
+ */
 enum class OrbState(val label: String) {
     IDLE("اضغط على النَبْض وتكلم أو جرّب أمر"),
-    LISTENING("أسمعك الآن…"),
-    THINKING("جاري فهم الأمر…"),
+    LISTENING("سامعك، اتكلم…"),
+    HEARING("بسمع كلامك…"),
+    THINKING("بفهم الأمر…"),
+    ACTING("بنفّذ على الشاشة…"),
     SPEAKING("نَبْض يرد عليك"),
+    WAITING("مستني منك دوسة"),
     SUCCESS("تم التنفيذ بنجاح"),
     ERROR("لم أفهم الأمر بدقة");
 
@@ -39,19 +57,68 @@ enum class OrbState(val label: String) {
         get() = when (this) {
             IDLE -> Gold
             LISTENING -> GoldLight
+            HEARING -> HaloWarm
             THINKING -> Amber
+            ACTING -> ActionBlue
             SPEAKING -> Cream
+            WAITING -> GoldLight
             SUCCESS -> Success
             ERROR -> Danger
         }
 
     val labelColor: Color
         get() = when (this) {
-            LISTENING -> GoldLight
+            IDLE -> Muted
+            LISTENING, HEARING -> GoldLight
+            THINKING -> Amber
+            ACTING -> ActionBlue
+            WAITING -> GoldLight
             SUCCESS -> Success
             ERROR -> Danger
             else -> Muted
         }
+
+    /**
+     * True while a command is in flight: the microphone is open for it, or it is being worked
+     * out, or the screen is being touched. Nothing from the previous command belongs on screen
+     * while this is true.
+     */
+    val inFlight: Boolean
+        get() = this == LISTENING || this == HEARING || this == THINKING || this == ACTING
+
+    /** The states where the microphone is meant to be open: waiting for «يا نبض» or for the command. */
+    val micLive: Boolean
+        get() = this == IDLE || this == LISTENING || this == HEARING
+
+    /**
+     * What the bubble beside the orb may say in this state, and nothing else. The bubble is the
+     * orb's mouth, not a second voice: while the orb is working it may only say what the orb is
+     * doing, so an answer from the command before cannot still be sitting there. An answer is
+     * shown only in the states that produced one: it is being said, it was done, it failed.
+     *
+     * With the microphone closed, the states that would otherwise say «سامعك» say they cannot
+     * hear instead: the bubble and the grey orb must tell the same story.
+     */
+    fun bubble(answer: String?, muted: Boolean = false): String? = when {
+        muted && micLive -> ORB_MUTED_LABEL
+        this == IDLE -> null
+        this == LISTENING -> "سامعك… اتكلم"
+        this == HEARING -> "بسمع كلامك…"
+        this == THINKING -> "بفهم الأمر…"
+        this == ACTING -> "بنفّذ على الشاشة…"
+        this == WAITING -> "مستني منك دوسة"
+        this == SPEAKING || this == SUCCESS -> answer
+        this == ERROR -> answer ?: "مش عارف أعملها"
+        else -> null
+    }
+
+    /**
+     * The words under the orb on the home screen. The state's own words win, so the line can
+     * never lag behind the drawing; the one exception is the live transcript, which is only
+     * allowed to stand in while it is actually hearing him.
+     */
+    fun statusLine(heard: String = ""): String =
+        if ((this == LISTENING || this == HEARING) && heard.isNotBlank()) heard else label
 }
 
 /**
@@ -59,6 +126,18 @@ enum class OrbState(val label: String) {
  * from a description of it: every number below is the number the preview uses.
  */
 private enum class Beat { CALM, HEART, BREATH, VOICE, NONE }
+
+/**
+ * The rings that leave the sphere. Motion is what the eye catches first on a small floating orb,
+ * so the three meanings are three different rhythms: a slow swell while it listens, a fast one
+ * while he is talking, and a steady outward knock while it waits for his hand.
+ */
+private enum class Ripple(val periodMs: Float, val rings: Int, val alpha: Float) {
+    NONE(0f, 0, 0f),
+    SLOW(2100f, 1, 0.34f),
+    FAST(950f, 2, 0.60f),
+    ASK(1500f, 2, 0.85f)
+}
 
 private class Mode(
     val arcSpeed: Float,
@@ -68,17 +147,40 @@ private class Mode(
     val rib: Float,
     val ribdur: Float,
     val tint: Color?,
+    val halo: Color,
+    val ripple: Ripple = Ripple.NONE,
     val shake: Boolean = false
 )
 
 private fun modeOf(s: OrbState): Mode = when (s) {
-    OrbState.IDLE -> Mode(45f, 0.55f, Beat.CALM, 0.16f, 0.42f, 40f, null)
-    OrbState.LISTENING -> Mode(138f, 0.95f, Beat.HEART, 0.50f, 0.75f, 18f, null)
-    OrbState.THINKING -> Mode(300f, 1.00f, Beat.BREATH, 0.30f, 0.60f, 9f, null)
-    OrbState.SPEAKING -> Mode(106f, 0.90f, Beat.VOICE, 0.45f, 0.85f, 12f, null)
-    OrbState.SUCCESS -> Mode(0f, 0.90f, Beat.NONE, 0.80f, 0.55f, 30f, Color(0x8C, 0xD6, 0x96, 0x33))
-    OrbState.ERROR -> Mode(14f, 0.85f, Beat.NONE, 0.70f, 0.35f, 46f, Color(0xE8, 0x70, 0x50, 0x38), shake = true)
+    OrbState.IDLE -> Mode(45f, 0.55f, Beat.CALM, 0.16f, 0.42f, 40f, null, HaloDim)
+    OrbState.LISTENING -> Mode(138f, 0.95f, Beat.HEART, 0.50f, 0.75f, 18f, null, HaloGold, Ripple.SLOW)
+    OrbState.HEARING -> Mode(215f, 1.00f, Beat.HEART, 0.88f, 1.00f, 13f, null, HaloWarm, Ripple.FAST)
+    OrbState.THINKING -> Mode(300f, 1.00f, Beat.BREATH, 0.30f, 0.60f, 9f, null, HaloAmber)
+    OrbState.ACTING -> Mode(345f, 1.00f, Beat.BREATH, 0.58f, 0.50f, 7f, null, HaloBlue)
+    OrbState.SPEAKING -> Mode(106f, 0.90f, Beat.VOICE, 0.45f, 0.85f, 12f, null, HaloCream)
+    OrbState.WAITING -> Mode(60f, 0.85f, Beat.CALM, 0.62f, 0.60f, 26f, null, HaloGold, Ripple.ASK)
+    OrbState.SUCCESS -> Mode(0f, 0.90f, Beat.NONE, 0.80f, 0.55f, 30f, Color(0x8C, 0xD6, 0x96, 0x33), HaloGreen)
+    OrbState.ERROR -> Mode(14f, 0.85f, Beat.NONE, 0.70f, 0.35f, 46f, Color(0xE8, 0x70, 0x50, 0x38), HaloRed, shake = true)
 }
+
+/** A colour moved a fraction of the way towards another, so a state change fades rather than jumps. */
+private fun mix(a: Color, b: Color, t: Float): Color = Color(
+    red = a.red + (b.red - a.red) * t,
+    green = a.green + (b.green - a.green) * t,
+    blue = a.blue + (b.blue - a.blue) * t,
+    alpha = a.alpha + (b.alpha - a.alpha) * t
+)
+
+/** The same colour, darker: the halo's inner stop is this of its outer one. */
+private fun Color.shade(f: Float): Color = Color(red * f, green * f, blue * f, alpha)
+
+/** How long a state change takes to settle, and how long a tick takes to draw itself in. */
+private const val SWITCH_MS = 260f
+private const val MARK_MS = 380f
+
+/** What the orb says when the microphone is closed: awake is not the same as hearing him. */
+const val ORB_MUTED_LABEL = "مش سامعك دلوقتي، دوس على الدايرة"
 
 /**
  * The motion, frame for frame: the phase, the beat, the travelling gold arc and the two ribbon
@@ -86,6 +188,9 @@ private fun modeOf(s: OrbState): Mode = when (s) {
  */
 class OrbMotion {
     var pressed = false
+
+    /** True when the microphone is closed. The orb must not look awake while it is deaf. */
+    var muted = false
 
     /** Milliseconds since the motion started, the same clock the preview reads. */
     var clock = 0f
@@ -96,10 +201,22 @@ class OrbMotion {
 
     private var state = OrbState.IDLE
 
+    /** The state it came from, so a change fades out of the old one instead of snapping. */
+    private var from = OrbState.IDLE
+
+    /** Milliseconds since the state last changed. Starts settled, so a first frame is honest. */
+    private var sinceChange = 1000f
+
     fun tap() { /* the tap itself is drawn by the cursor in the preview */ }
 
     fun step(dtMs: Float, s: OrbState) {
-        state = s
+        if (s != state) {
+            from = state
+            state = s
+            sinceChange = 0f
+        } else {
+            sinceChange += dtMs
+        }
         clock += dtMs
         val m = modeOf(s)
         arcAngle = (arcAngle + m.arcSpeed * dtMs / 1000f) % 360f
@@ -107,6 +224,15 @@ class OrbMotion {
 
     fun frame(s: OrbState = state): OrbFrame {
         val m = modeOf(s)
+        // A frame asked for a state it is not in is drawn as that state, already settled.
+        val settled = s == state
+        val prev = if (settled) modeOf(from) else m
+        val t = if (settled) (sinceChange / SWITCH_MS).coerceIn(0f, 1f) else 1f
+        val ease = 1f - (1f - t) * (1f - t)
+        // Gold means «it can hear you». With the microphone closed it wears grey and the rings
+        // stop, because a deaf orb that looks awake is the lie he complained about.
+        val target = if (muted) HaloOff else m.halo
+        val was = if (muted) HaloOff else prev.halo
         val b = beat(clock, m.beat)
         val amp = when (m.beat) {
             Beat.HEART -> 0.052f * b
@@ -127,14 +253,25 @@ class OrbMotion {
             state = s,
             beat = b,
             scale = if (pressed) 0.92f else 1f + amp,
-            glow = min(1f, m.glow + glowAdd),
+            glow = min(1f, m.glow + glowAdd) * (if (muted) 0.55f else 1f),
             arcAngle = arcAngle + extra,
             arcOp = m.arcOp,
             rib = m.rib,
             ribA = ribA,
             ribB = ribB,
             tint = m.tint,
-            clock = clock
+            clock = clock,
+            halo = mix(was, target, ease),
+            ripplePhase = if (m.ripple == Ripple.NONE || muted) 0f else (clock % m.ripple.periodMs) / m.ripple.periodMs,
+            rippleRings = if (muted) 0 else m.ripple.rings,
+            rippleAlpha = if (muted) 0f else m.ripple.alpha,
+            muted = muted,
+            // A tick that appears is an event; a tick that was always there is a screenshot.
+            markProgress = when {
+                !settled -> 1f
+                s == OrbState.SUCCESS || s == OrbState.ERROR -> (sinceChange / MARK_MS).coerceIn(0f, 1f)
+                else -> 1f
+            }
         )
     }
 
@@ -170,9 +307,13 @@ class OrbMotion {
         }
 
         /** Deterministic snapshot: the orb exactly [tMs] after it started, for the tests. */
-        fun at(state: OrbState, tMs: Long, pressed: Boolean = false): OrbFrame {
+        fun at(state: OrbState, tMs: Long, pressed: Boolean = false, muted: Boolean = false): OrbFrame {
             val m = OrbMotion()
             m.pressed = pressed
+            m.muted = muted
+            // Arrive in the state first, at zero time, so the tick and the colour blend are timed
+            // from the moment it entered it rather than from the object being created.
+            m.step(0f, state)
             var left = tMs.toFloat()
             while (left > 0f) {
                 val dt = min(left, 1000f)
@@ -195,7 +336,30 @@ data class OrbFrame(
     val ribA: Float,
     val ribB: Float,
     val tint: Color?,
-    val clock: Float
+    val clock: Float,
+    /** The state's own colour, already blended out of the state it came from. */
+    val halo: Color = HaloGold,
+    /** 0..1 through one ripple, or 0 when this state draws none. */
+    val ripplePhase: Float = 0f,
+    val rippleRings: Int = 0,
+    val rippleAlpha: Float = 0f,
+    /** 0..1: how much of the mark has drawn itself in. 1 means whole. */
+    val markProgress: Float = 1f,
+    /** True when the microphone is closed: the orb is grey and its rings are still. */
+    val muted: Boolean = false
+)
+
+private val GOLD_BEZEL = listOf(
+    Color(0xFF5A4520), Color(0xFFC79A55), Color(0xFFE8C98A), Color(0xFFFFF6E0),
+    Color(0xFFD9B25A), Color(0xFF6B5024), Color(0xFFA9843F), Color(0xFFF3DFB0),
+    Color(0xFF5A4520)
+)
+
+/** The same ring with no gold in it, for the states where the microphone is closed. */
+private val GREY_BEZEL = listOf(
+    Color(0xFF33363C), Color(0xFF6E737E), Color(0xFF8A909C), Color(0xFFB9BEC8),
+    Color(0xFF6E737E), Color(0xFF33363C), Color(0xFF565B64), Color(0xFF9AA0AC),
+    Color(0xFF33363C)
 )
 
 /** The preview draws the orb in a 70px box; every length below is in those pixels. */
@@ -210,13 +374,14 @@ private val SPHERE_STOPS = listOf(
 fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
     val k = r / PREVIEW_R
     scale(f.scale, pivot = c) {
-        // Halo: inset -46%, radial to 64%, blurred
+        // Halo: inset -46%, radial to 64%, blurred. Its colour is the state's own: the largest
+        // surface on screen says which state this is before the eye reaches the mark.
         val halo = r * 1.92f
         drawCircle(
             brush = Brush.radialGradient(
-                0f to Color(0xFF, 0xDE, 0x9E).copy(alpha = 0.8f * f.glow),
-                0.34f to Color(0xFF, 0xC9, 0x6E).copy(alpha = 0.26f * f.glow),
-                0.64f to Color.Transparent,
+                0f to f.halo.copy(alpha = 0.85f * f.glow),
+                0.34f to f.halo.shade(0.85f).copy(alpha = 0.44f * f.glow),
+                0.68f to Color.Transparent,
                 1f to Color.Transparent,
                 center = c,
                 radius = halo
@@ -224,6 +389,23 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
             radius = halo,
             center = c
         )
+
+        // Rings leaving the sphere: a slow swell while it listens, a fast one while he talks, and
+        // a steady knock outward while it waits for his hand. Drawn behind the glass, so they
+        // come out of the rim instead of sitting on top of it.
+        if (f.rippleRings > 0 && f.rippleAlpha > 0.01f) {
+            for (i in 0 until f.rippleRings) {
+                val p = (f.ripplePhase + i.toFloat() / f.rippleRings) % 1f
+                val ring = r * (1.02f + p * 0.86f)
+                val fade = (1f - p) * (1f - p)
+                drawCircle(
+                    color = f.halo.copy(alpha = f.rippleAlpha * fade),
+                    radius = ring,
+                    center = c,
+                    style = Stroke(width = (1.3f + 1.6f * (1f - p)) * k)
+                )
+            }
+        }
 
         // The shadow it floats on
         drawOval(
@@ -312,15 +494,16 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
             size = Size(r * 1.84f, r * 1.28f)
         )
 
-        // 36 ticks round the rim, every third one longer
+        // 36 ticks round the rim, every third one longer. They take the state's colour too, so
+        // even a frozen frame of the orb is readable.
         for (i in 0 until 36) {
             val a = (i * 10f - 90f) * PI.toFloat() / 180f
             val major = i % 3 == 0
             val r1 = r * ((if (major) 41.5f else 43f) / 50f)
             val r2 = r * (46.5f / 50f)
             drawLine(
-                color = if (major) Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.85f * 0.30f)
-                else Color(0xE8, 0xC9, 0x8A).copy(alpha = 0.5f * 0.30f),
+                color = if (major) f.halo.copy(alpha = 0.85f * 0.52f)
+                else f.halo.shade(0.88f).copy(alpha = 0.5f * 0.52f),
                 start = Offset(c.x + cos(a) * r1, c.y + sin(a) * r1),
                 end = Offset(c.x + cos(a) * r2, c.y + sin(a) * r2),
                 strokeWidth = (if (major) 1.1f else 0.8f) * k,
@@ -331,17 +514,11 @@ fun DrawScope.drawOrb(f: OrbFrame, c: Offset, r: Float) {
         // The gold arc: a 110 degree comet that never stops, faster in every busier state
         drawArcComet(f, c, r, k)
 
-        // The champagne bezel, fixed
+        // The champagne bezel, fixed, except that a closed microphone takes the gold off it: on a
+        // deaf orb nothing should look like it is listening.
         rotate(110f, pivot = c) {
             drawCircle(
-                brush = Brush.sweepGradient(
-                    listOf(
-                        Color(0xFF5A4520), Color(0xFFC79A55), Color(0xFFE8C98A), Color(0xFFFFF6E0),
-                        Color(0xFFD9B25A), Color(0xFF6B5024), Color(0xFFA9843F), Color(0xFFF3DFB0),
-                        Color(0xFF5A4520)
-                    ),
-                    center = c
-                ),
+                brush = Brush.sweepGradient(if (f.muted) GREY_BEZEL else GOLD_BEZEL, center = c),
                 radius = r - 0.9f * k,
                 center = c,
                 style = Stroke(width = 1.8f * k)
@@ -461,12 +638,80 @@ private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
     val box = 0.42f * 2f * r
     val unit = box / 24f
     val w = 2.1f * unit
-    val color = Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.92f)
+    val color = if (f.muted) HaloOff.copy(alpha = 0.85f) else Color(0xFF, 0xF3, 0xD6).copy(alpha = 0.92f)
     fun i(v: Float) = c.x + (v - 12f) * unit
     fun j(v: Float) = c.y + (v - 12f) * unit
 
+    // The microphone, drawn once: capsule, cradle, stand. Used by the two states where the mic
+    // is live, so «listening» and «hearing him» differ by the sound around it, not by the glyph.
+    fun mic(a: Float) {
+        val ink = color.copy(alpha = a)
+        val hw = 3.4f * unit
+        drawRoundRect(
+            color = ink,
+            topLeft = Offset(i(8.6f), j(3.2f)),
+            size = Size(hw * 2f, 10f * unit),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(hw, hw),
+            style = Stroke(width = w)
+        )
+        drawArc(
+            color = ink,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(i(12f) - 6.4f * unit, j(11.4f) - 6.4f * unit),
+            size = Size(12.8f * unit, 12.8f * unit),
+            style = Stroke(width = w, cap = StrokeCap.Round)
+        )
+        drawLine(
+            color = ink,
+            start = Offset(i(12f), j(17.8f)),
+            end = Offset(i(12f), j(20.8f)),
+            strokeWidth = w,
+            cap = StrokeCap.Round
+        )
+    }
+
+    val grow = f.markProgress.coerceIn(0f, 1f)
+
     when (f.state) {
-        OrbState.IDLE, OrbState.THINKING -> {
+        OrbState.IDLE -> {
+            // Nothing is live: one quiet ring, the shape of a thing that is waiting to be woken.
+            drawCircle(
+                color = color.copy(alpha = 0.55f),
+                radius = 4.8f * unit,
+                center = Offset(i(12f), j(12f)),
+                style = Stroke(width = w * 0.9f)
+            )
+        }
+        OrbState.LISTENING -> mic(0.92f)
+        OrbState.HEARING -> {
+            // The same mic with his voice arriving at it: two brackets either side.
+            mic(1f)
+            for (side in 0 until 2) {
+                val rr = (6.6f + side * 2.8f) * unit
+                val a = 0.62f - side * 0.24f
+                drawArc(
+                    color = color.copy(alpha = a),
+                    startAngle = 130f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(i(12f) - rr, j(12f) - rr),
+                    size = Size(rr * 2f, rr * 2f),
+                    style = Stroke(width = w * 0.75f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = color.copy(alpha = a),
+                    startAngle = -50f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(i(12f) - rr, j(12f) - rr),
+                    size = Size(rr * 2f, rr * 2f),
+                    style = Stroke(width = w * 0.75f, cap = StrokeCap.Round)
+                )
+            }
+        }
+        OrbState.THINKING -> {
             // Three dots; while it thinks they rise and fade in turn, 1.05s apart by .18s.
             val dotR = 4.5f / 70f * 2f * r / 2f
             val gap = 3.5f / 70f * 2f * r + dotR * 2f
@@ -475,14 +720,12 @@ private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
                 val off = idx - 1
                 var a = base[idx]
                 var dy = 0f
-                if (f.state == OrbState.THINKING) {
-                    val phase = ((f.clock / 1050f) - idx * 0.18f) % 1f
-                    val p = if (phase < 0f) phase + 1f else phase
-                    // 0% and 100% dim and low, 45% bright and lifted by 2px.
-                    val lift = if (p < 0.45f) p / 0.45f else 1f - (p - 0.45f) / 0.55f
-                    a = 0.25f + 0.75f * lift
-                    dy = -(2f / 70f * 2f * r) * lift
-                }
+                val phase = ((f.clock / 1050f) - idx * 0.18f) % 1f
+                val p = if (phase < 0f) phase + 1f else phase
+                // 0% and 100% dim and low, 45% bright and lifted by 2px.
+                val lift = if (p < 0.45f) p / 0.45f else 1f - (p - 0.45f) / 0.55f
+                a = 0.25f + 0.75f * lift
+                dy = -(2f / 70f * 2f * r) * lift
                 drawCircle(
                     color = color.copy(alpha = a),
                     radius = dotR,
@@ -490,32 +733,28 @@ private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
                 )
             }
         }
-        OrbState.LISTENING -> {
-            // The mic: capsule, cradle, stand.
-            val hw = 3.4f * unit
-            drawRoundRect(
+        OrbState.ACTING -> {
+            // A target on the screen: the ring it is aiming at, the point it is aiming for.
+            val rr = 6.0f * unit
+            drawCircle(
                 color = color,
-                topLeft = Offset(i(8.6f), j(3.2f)),
-                size = Size(hw * 2f, 10f * unit),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(hw, hw),
-                style = Stroke(width = w)
+                radius = rr,
+                center = Offset(i(12f), j(12f)),
+                style = Stroke(width = w * 0.85f)
             )
-            drawArc(
-                color = color,
-                startAngle = 0f,
-                sweepAngle = 180f,
-                useCenter = false,
-                topLeft = Offset(i(12f) - 6.4f * unit, j(11.4f) - 6.4f * unit),
-                size = Size(12.8f * unit, 12.8f * unit),
-                style = Stroke(width = w, cap = StrokeCap.Round)
-            )
-            drawLine(
-                color = color,
-                start = Offset(i(12f), j(17.8f)),
-                end = Offset(i(12f), j(20.8f)),
-                strokeWidth = w,
-                cap = StrokeCap.Round
-            )
+            for (d in 0 until 4) {
+                val a = (d * 90f) * PI.toFloat() / 180f
+                val r1 = rr + 1.9f * unit
+                val r2 = rr + 4.0f * unit
+                drawLine(
+                    color = color,
+                    start = Offset(i(12f) + cos(a) * r1, j(12f) + sin(a) * r1),
+                    end = Offset(i(12f) + cos(a) * r2, j(12f) + sin(a) * r2),
+                    strokeWidth = w * 0.85f,
+                    cap = StrokeCap.Round
+                )
+            }
+            drawCircle(color = color, radius = 1.5f * unit, center = Offset(i(12f), j(12f)))
         }
         OrbState.SPEAKING -> {
             // Five bars of a voice, the tallest in the middle.
@@ -532,23 +771,49 @@ private fun DrawScope.drawMark(f: OrbFrame, c: Offset, r: Float, k: Float) {
                 )
             }
         }
-        OrbState.SUCCESS -> {
-            val path = Path()
-            path.moveTo(i(5f), j(12.8f))
-            path.lineTo(i(9.6f), j(17.2f))
-            path.lineTo(i(19f), j(6.8f))
-            drawPath(path, color, style = Stroke(width = w, cap = StrokeCap.Round))
-        }
-        OrbState.ERROR -> {
+        OrbState.WAITING -> {
+            // A question mark. This is the only state that is asking him for something, so it is
+            // the only one drawn as a question: press the place, or answer.
+            drawArc(
+                color = color,
+                startAngle = 165f,
+                sweepAngle = 195f,
+                useCenter = false,
+                topLeft = Offset(i(12f) - 4.3f * unit, j(8.8f) - 4.3f * unit),
+                size = Size(8.6f * unit, 8.6f * unit),
+                style = Stroke(width = w, cap = StrokeCap.Round)
+            )
             drawLine(
                 color = color,
+                start = Offset(i(12f), j(13.6f)),
+                end = Offset(i(12f), j(15.4f)),
+                strokeWidth = w,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = color, radius = 1.25f * unit, center = Offset(i(12f), j(19.2f)))
+        }
+        OrbState.SUCCESS -> {
+            // The tick draws itself from the left, so a done thing looks done rather than frozen.
+            val ax = i(5f)
+            val ay = j(12.8f)
+            val s = 0.55f + 0.45f * grow
+            val path = Path()
+            path.moveTo(ax, ay)
+            path.lineTo(ax + (i(9.6f) - ax) * s, ay + (j(17.2f) - ay) * s)
+            path.lineTo(ax + (i(19f) - ax) * s, ay + (j(6.8f) - ay) * s)
+            drawPath(path, color.copy(alpha = 0.92f * grow), style = Stroke(width = w, cap = StrokeCap.Round))
+        }
+        OrbState.ERROR -> {
+            val ink = color.copy(alpha = 0.92f * grow)
+            drawLine(
+                color = ink,
                 start = Offset(i(12f), j(4.4f)),
                 end = Offset(i(12f), j(13.6f)),
                 strokeWidth = w,
                 cap = StrokeCap.Round
             )
             drawLine(
-                color = color,
+                color = ink,
                 start = Offset(i(12f), j(18.4f)),
                 end = Offset(i(12f), j(19f)),
                 strokeWidth = w,
@@ -565,14 +830,15 @@ fun NabdOrb(
     pressed: Boolean,
     modifier: Modifier = Modifier,
     frozenAtMs: Long? = null,
+    muted: Boolean = false,
     motion: OrbMotion = remember { OrbMotion() }
 ) {
     val frame: MutableState<OrbFrame> = remember {
-        mutableStateOf(if (frozenAtMs != null) OrbMotion.at(state, frozenAtMs, pressed) else OrbMotion.at(state, 0))
+        mutableStateOf(if (frozenAtMs != null) OrbMotion.at(state, frozenAtMs, pressed, muted) else OrbMotion.at(state, 0, pressed, muted))
     }
-    LaunchedEffect(state, frozenAtMs) {
+    LaunchedEffect(state, frozenAtMs, muted) {
         if (frozenAtMs != null) {
-            frame.value = OrbMotion.at(state, frozenAtMs, pressed)
+            frame.value = OrbMotion.at(state, frozenAtMs, pressed, muted)
             return@LaunchedEffect
         }
         var last = 0L
@@ -582,6 +848,7 @@ fun NabdOrb(
             val dt = ((now - last) / 1_000_000f).coerceIn(0f, 200f)
             last = now
             motion.pressed = pressed
+            motion.muted = muted
             motion.step(dt, state)
             frame.value = motion.frame(state)
         }

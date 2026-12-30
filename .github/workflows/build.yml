@@ -71,7 +71,10 @@ jobs:
           name: apks
           path: out/*
           if-no-files-found: error
+      # Only a build of main may publish. A build run on a branch, by hand, is for proving the
+      # code compiles and passes; it must never replace the APK he is testing or move the tag.
       - name: Publish latest release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -84,6 +87,7 @@ jobs:
       # once: it stayed on the first commit ever built. Move it to this commit so the release
       # page and the tag tell the truth about what the APK contains.
       - name: Point the latest tag at the commit this APK was built from
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
