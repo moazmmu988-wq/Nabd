@@ -120,12 +120,24 @@ class LoopProofTest {
         )
         shot("loop_1_idle.png")
 
-        // 1) the wake word opens the microphone
+        // 1) the wake word opens the microphone. Said twice, a second apart: the recogniser
+        // re-arms between sessions, and a single injected phrase can land in the gap.
         inject("يا نبض")
-        assertNotNull(
-            "the orb never went to listening after the wake word",
-            waitOrbState("LISTENING", 8_000)
-        )
+        var listening = waitOrbState("LISTENING", 4_000)
+        if (listening == null) {
+            Thread.sleep(600)
+            inject("يا نبض")
+            listening = waitOrbState("LISTENING", 6_000)
+        }
+        if (listening == null) {
+            // Whatever the reason, it is in the app's own log: put it in the failure.
+            note("loop_1_wake_log.txt", NabdLog.all(ctx))
+            val tail = NabdLog.recent(ctx).take(6).joinToString(" ⏎ ")
+            assertNotNull(
+                "the orb never went to listening after the wake word. The app's own log says: $tail",
+                listening
+            )
+        }
         shot("loop_2_listening.png")
 
         // 2) a command that needs no network: it lands, the check mark shows
