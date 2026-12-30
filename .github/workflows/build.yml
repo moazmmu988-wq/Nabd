@@ -110,6 +110,8 @@ jobs:
             cat t_flow.txt
             grep -q "OK (" t_flow.txt || touch FAILED
             mkdir -p shots
+            adb shell uiautomator dump /sdcard/ui.xml || true
+            adb shell cat /sdcard/ui.xml > shots/ui.xml || true
             adb logcat -d -v time > shots/logcat.txt || true
             for f in $(adb shell run-as com.moaz.nabd ls files | tr -d '\r'); do adb exec-out run-as com.moaz.nabd cat "files/$f" > "shots/$f" || true; done
             ls -l shots

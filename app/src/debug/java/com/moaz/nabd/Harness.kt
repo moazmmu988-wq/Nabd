@@ -38,7 +38,10 @@ class Harness : ComponentActivity() {
                         ready = true
                     }
                 }
-                SplashOverlay(ready = ready, onFinished = {}, frozenAtMs = freeze)
+                var done by remember { mutableStateOf(false) }
+                if (!done) {
+                    SplashOverlay(ready = ready, onFinished = { done = true }, frozenAtMs = freeze)
+                }
             } else {
                 HarnessScreen(mode, OrbState.valueOf(stateName), tabName, freeze)
             }

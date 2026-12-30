@@ -127,6 +127,7 @@ fun SplashOverlay(
             if (asset == null) {
                 Box(Modifier.size(256.dp))
             }
+            if (!showWord) return@Column
             Text(
                 "نَبْض",
                 style = SplashWordStyle,

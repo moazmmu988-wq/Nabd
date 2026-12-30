@@ -274,13 +274,19 @@ fun HomeTab(
         if (timer.running) TimerBanner(timer, { timer.togglePause() }, { timer.cancel() })
 
         Box(Modifier.fillMaxWidth().height(268.dp), contentAlignment = Alignment.Center) {
-            NabdOrb(
-                state = orbState,
-                pressed = false,
-                modifier = Modifier.size(268.dp).clickable { onOrbTap() }
-                    .semantics { contentDescription = "orb" },
-                frozenAtMs = frozenOrbMs
-            )
+            Box(
+                Modifier
+                    .size(268.dp)
+                    .clickable { onOrbTap() }
+                    .semantics { contentDescription = "orb" }
+            ) {
+                NabdOrb(
+                    state = orbState,
+                    pressed = false,
+                    modifier = Modifier.fillMaxSize(),
+                    frozenAtMs = frozenOrbMs
+                )
+            }
         }
         Text(
             status,

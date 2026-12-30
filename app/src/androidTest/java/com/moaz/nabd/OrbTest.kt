@@ -27,7 +27,11 @@ class OrbTest {
                 "--es tab $tab --el freezeAtMs $freezeAt"
         )
         Thread.sleep(500)
-        assertNotNull("stage missing", dev.wait(Until.findObject(By.desc("orb")), 6000))
+        if (mode == "orb") {
+            assertNotNull("stage missing", dev.wait(Until.findObject(By.desc("orb")), 6000))
+        } else {
+            assertNotNull("screen missing", dev.wait(Until.findObject(By.desc("dock:" + if (tab == "expenses") "المصاريف" else "الأجندة")), 6000))
+        }
     }
 
     @Test

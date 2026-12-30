@@ -26,6 +26,9 @@ class FlowTest {
         dev.executeShellCommand("am start -W -f 0x10008000 -n com.moaz.nabd/.MainActivity")
         assertNotNull("splash never appeared", dev.wait(Until.findObject(By.desc("splash-stage")), 20_000))
         dev.wait(Until.gone(By.desc("splash-stage")), 20_000)
+        Thread.sleep(1200)
+        shot("diag_after_splash.png")
+        dev.dumpWindowHierarchy(File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "diag_ui.xml"))
         assertNotNull("orb never appeared", dev.wait(Until.findObject(By.desc("orb")), 25_000))
         Thread.sleep(800)
     }
