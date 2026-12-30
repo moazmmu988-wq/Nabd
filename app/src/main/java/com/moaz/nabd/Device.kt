@@ -73,7 +73,19 @@ object Device {
      * is not allowed, or when nothing matches: the caller asks «مين؟» instead of dialling the
      * first thing that looks close.
      */
+    /** Reading contacts needs his permission; asking the provider without it is a denial in the log. */
+    fun canReadContacts(ctx: Context): Boolean = runCatching {
+        ctx.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    fun canPlaceCalls(ctx: Context): Boolean = runCatching {
+        ctx.checkSelfPermission(android.Manifest.permission.CALL_PHONE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
     fun numberFor(ctx: Context, name: String): String? {
+        if (!canReadContacts(ctx)) return null
         val want = Apps.norm(name)
         if (want.isBlank()) return null
         return runCatching {
@@ -186,4 +198,35 @@ object Device {
         }.getOrElse { "مقدرتش أفتح الكشاف" }
     }
 
+}
+
+/**
+ * An إذن asked for at the moment he asks for the thing, and never on a guess. The command writes
+ * down which permission it needs and opens the app; the app asks once and takes the note away.
+ *
+ * This replaced a check that ran on every resume and matched «كلم» inside «والكلام ده كله»: the
+ * dialog turned up five minutes after a run, unasked, and hid the orb.
+ */
+object PermAsk {
+    private const val PREFS = "nabd_perm"
+    private const val KEY = "ask"
+
+    const val CONTACTS = android.Manifest.permission.READ_CONTACTS
+    const val PHONE = android.Manifest.permission.CALL_PHONE
+
+    /** The command side: this is what it needs, waiting for the app to come to the front. */
+    fun need(ctx: Context, perm: String) {
+        runCatching {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, perm).apply()
+        }
+    }
+
+    /** The app side, on resume: the one permission to ask for, taken away so it is asked once. */
+    fun take(ctx: Context): String? {
+        val prefs = runCatching { ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }.getOrNull()
+            ?: return null
+        val perm = prefs.getString(KEY, null) ?: return null
+        prefs.edit().remove(KEY).apply()
+        return perm
+    }
 }
