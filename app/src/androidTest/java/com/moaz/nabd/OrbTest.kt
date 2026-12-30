@@ -79,10 +79,18 @@ class OrbTest {
         )
         Thread.sleep(500)
         if (mode == "orb") {
-            // The orb carries its state in its description: a stale screen cannot pass for a new one.
+            // `orb-drawn:` is written from the frame the orb is actually drawing, not from the
+            // state it was handed, so a wait on it cannot be one frame behind. The plain `orb:`
+            // description is published by Compose before the window is drawn, which is how three
+            // of the state pictures came out labelled wrong. The settle-and-compare in shot()
+            // stays as the second line of defence.
             assertNotNull(
                 "the $state orb never appeared",
-                dev.wait(Until.findObject(By.desc("orb:" + state)), 8000)
+                dev.wait(Until.findObject(By.desc("orb-drawn:" + state)), 8000)
+            )
+            assertNotNull(
+                "the orb was drawn but never claimed the state: $state",
+                dev.wait(Until.findObject(By.desc("orb:" + state)), 4000)
             )
         } else {
             assertNotNull("screen missing", dev.wait(Until.findObject(By.desc("dock:" + if (tab == "expenses") "المصاريف" else "الأجندة")), 6000))
@@ -161,6 +169,8 @@ class OrbTest {
         )
         val box: UiObject2 = dev.wait(Until.findObject(By.desc("orb-box")), 8000)
             ?: throw AssertionError("the orb never appeared for muted=$muted")
+        dev.wait(Until.findObject(By.desc("orb-drawn:$state")), 8000)
+            ?: throw AssertionError("the $state orb never drew a frame for muted=$muted")
         Thread.sleep(700)
         shot(shotName)
         val bmp: Bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
