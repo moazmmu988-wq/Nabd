@@ -235,7 +235,7 @@ class NabdAccessibility : AccessibilityService() {
                 NabdLog.record(this, "لمسة", "«$label» عند ${x.toInt()},${y.toInt()} → ${if (ok) "تمت" else "فشلت"}")
                 onResult(
                     ok,
-                    if (ok) "دوست على «$label»$cursorHint()"
+                    if (ok) "دوست على «$label»" + cursorHint()
                     else "المؤشر وصل لـ«$label» بس النظام رفض الدوس هناك"
                 )
             }
