@@ -54,6 +54,40 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/**
+ * Calling someone by name needs two permissions the app never had: reading the contact to find
+ * the number, and placing the call without a second tap. They are asked for once, the first time
+ * he asks for a call by name, from the app or from the floating orb, and never again.
+ *
+ * Saying no is a normal answer, not an error: nothing here throws, the command still runs, the
+ * command layer keeps asking «مين؟» for a name it cannot resolve, and the phone's own dialer
+ * opens with the number in it instead of a call being placed behind his back.
+ */
+private object CallPermissions {
+    private const val PREFS = "nabd_call"
+    private const val ASKED = "asked"
+    private val NEEDED = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.READ_CONTACTS)
+
+    fun missing(ctx: android.content.Context): List<String> = NEEDED.filter {
+        ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED
+    }
+
+    fun alreadyAsked(ctx: android.content.Context): Boolean = runCatching {
+        ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(ASKED, false)
+    }.getOrDefault(false)
+
+    fun markAsked(ctx: android.content.Context) {
+        runCatching {
+            ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putBoolean(ASKED, true).apply()
+        }
+    }
+
+    /** The verbs the command layer reads as "call this person", so the ask lands on the same moment. */
+    fun isCallByName(text: String): Boolean =
+        Regex("اتصل|اتصلي|كلم|كلمي|رن|اكلم").containsMatchIn(text)
+}
+
 /** Everything the screens read and write lives here, so the UI stays a view of one session. */
 class NabdSession(
     private val ctx: android.content.Context,
@@ -169,6 +203,18 @@ fun NabdRoot() {
     var notifyOn by remember { mutableStateOf(NabdNotifications.enabled(ctx)) }
     var askControl by remember { mutableStateOf(false) }
 
+    // Asked once, on the first call-by-name, and never again whatever he answers.
+    val callPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+    val askCallPermissionsOnce: () -> Unit = {
+        val missing = CallPermissions.missing(ctx)
+        if (missing.isNotEmpty() && !CallPermissions.alreadyAsked(ctx)) {
+            CallPermissions.markAsked(ctx)
+            callPermLauncher.launch(missing.toTypedArray())
+        }
+    }
+
     LaunchedEffect(Unit) {
         withFrameNanos { }
         ready = true
@@ -187,6 +233,11 @@ fun NabdRoot() {
                 overlayOn = OverlayService.isRunning()
                 controlOn = NabdAccessibility.enabled(ctx)
                 notifyOn = NabdNotifications.enabled(ctx)
+                // The floating orb can take a call command while this screen is away; the command
+                // log is where that shows up, so the one ask still lands the first time he tries.
+                if (CallPermissions.missing(ctx).isNotEmpty() &&
+                    NabdLog.recent(ctx).any { CallPermissions.isCallByName(it) }
+                ) askCallPermissionsOnce()
             }
         }
         lifecycle.addObserver(obs)
@@ -254,7 +305,10 @@ fun NabdRoot() {
                     controlOn = controlOn,
                     notifyOn = notifyOn,
                     onOrbTap = onOrbTap,
-                    onCommand = { session.handle(it) },
+                    onCommand = { text ->
+                        if (CallPermissions.isCallByName(text)) askCallPermissionsOnce()
+                        session.handle(text)
+                    },
                     onUndo = { session.undo() },
                     onReplay = {
                         splashDone = false

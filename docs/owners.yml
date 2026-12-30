@@ -58,6 +58,7 @@ areas:
       - app/src/main/java/com/moaz/nabd/SettingsScreens.kt
       - app/src/main/java/com/moaz/nabd/Device.kt
       - app/src/main/java/com/moaz/nabd/Lessons.kt
+      - app/src/main/java/com/moaz/nabd/Egyptian.kt
   - id: brain
     title: Understanding the command, keeping the data, talking to Gemini
     owner: brain
@@ -70,19 +71,26 @@ areas:
       - app/src/main/java/com/moaz/nabd/NabdNotifications.kt
       - app/src/main/java/com/moaz/nabd/NabdLog.kt
   - id: app-shell
-    title: The activity, the permissions, the manifests, the debug harness
+    title: The activity, the permissions and the manifests it declares
     owner: app-shell
     paths:
       - app/src/main/java/com/moaz/nabd/MainActivity.kt
       - app/src/main/AndroidManifest.xml
       - app/src/debug/AndroidManifest.xml
-      - app/src/debug/java/com/moaz/nabd/**
   - id: tests
-    title: Unit and instrumented tests
+    title: Every test, and the debug harness and bridge the tests drive
     owner: tests
     paths:
       - app/src/test/**
       - app/src/androidTest/**
+      - app/src/debug/java/com/moaz/nabd/**
+  - id: verification
+    title: The eyes. Proves a build on a real emulator; never edits app code
+    owner: verification
+    paths:
+      - tools/fetch-apks.sh
+      - tools/verify-emulator.py
+      - .github/workflows/verify.yml
   - id: shared
     title: Build, CI, the map itself. Main owns these; ask before editing.
     owner: main
@@ -105,11 +113,14 @@ files:
   TREE.md: "Generated. The folder tree, one row per file with its purpose, its owner area and what it depends on. Written by tools/tree.py on every push; never edit it by hand."
   docs/owners.yml: "This file. Which paths belong to which area, and one line saying what each file is for."
   docs/TEAM.md: "The working rules: who edits what, how a new file gets documented, and how the tree stays true."
-  docs/SPLIT.md: "The four owners and the exact files each one holds, plus the shared list that goes through main. Every file in the repo is in exactly one of those five places."
+  docs/SPLIT.md: "The owners and the exact files each one holds, plus the shared list that goes through main. Every file in the repo is in exactly one of those places."
+  tools/fetch-apks.sh: "Puts the APKs under test into ./apks: the exact artifact of a named run, or a build of the branch when no run is named. Prints their sha256."
+  tools/verify-emulator.py: "The eyes: installs one exact APK on an emulator, taps the real buttons, feeds a recognised sentence through the debug receiver, and photographs every state with timestamps. Reads and drives; it never edits the app."
+  .github/workflows/verify.yml: "Runs the verifier: on a push to a verify branch, or by hand against any branch, and photographs what the APK actually does."
   tools/tree.py: "Reads the working tree and docs/owners.yml and writes TREE.md. Standard library only, no build dependency, so it can never block the APK."
   README.md: "What نَبْض is, the APK link, the motion spec, the voice flow and the tests."
   .gitignore: "Build output, caches and local junk that must never be committed."
-  .github/workflows/build.yml: "The app build: one Gradle run for tests and all three APKs, publish to the latest release with the tag moved to this commit, then the emulator suite on API 33. Docs and map pushes are excluded so they never start or cancel a build."
+  .github/workflows/build.yml: "The app build: one Gradle run for tests and all three APKs, publish to the latest release with the tag moved to this commit, then the emulator suite on API 33. Docs and map pushes are excluded so they never start or cancel a build, and only a build of main may publish, so a branch build can never replace the APK."
   .github/workflows/tree.yml: "Regenerates TREE.md on every push and commits it back. Separate from the app build and allowed to fail, so it can never block a release."
   build.gradle.kts: "Root Gradle file: the Android and Kotlin plugins, applied by the app module."
   settings.gradle.kts: "Gradle settings: repositories and the single app module."
@@ -143,6 +154,7 @@ files:
   app/src/main/java/com/moaz/nabd/Speech.kt: "Turns a number into the words he would say (150 becomes «مية وخمسين»), because Arabic engines read digits badly."
 
   # --- seeing and acting
+  app/src/main/java/com/moaz/nabd/Egyptian.kt: "فهم الكلام المصري: الجملة الناقصة والطلب الواحد بخمس صيغ، بلا أندرويد"
   app/src/main/java/com/moaz/nabd/NabdAccessibility.kt: "The part that can see the screen and touch it: one action per step, with the cursor travelling to the exact spot first. Off until he switches it on himself."
   app/src/main/java/com/moaz/nabd/AppKnowledge.kt: "What نَبْض knows about an app besides its name: its package, the screen it opens on, the screens inside it, and its icon."
   app/src/main/java/com/moaz/nabd/Apps.kt: "Every app on the phone, and the name he says turned into the right one, matched against the Arabic names he uses, the label and the package."
@@ -160,8 +172,8 @@ files:
   app/src/main/java/com/moaz/nabd/NabdLog.kt: "The last sixty things that happened, kept on the phone so a wrong action can be traced without developer options. Nothing leaves the device."
 
   # --- the shell
-  app/src/main/java/com/moaz/nabd/MainActivity.kt: "The app itself when it is on screen: the session that owns the store and the timer, the permission requests, and the root composable that moves between splash, home and settings."
-  app/src/main/AndroidManifest.xml: "Every permission, service and receiver the app declares, and the disclosure text Android shows for the accessibility service."
+  app/src/main/java/com/moaz/nabd/MainActivity.kt: "The app itself when it is on screen: the session that owns the store and the timer, every permission request (microphone, overlay, notifications, and the one-time call and contacts ask), and the root composable that moves between splash, home and settings."
+  app/src/main/AndroidManifest.xml: "Every permission, service and receiver the app declares, including READ_CONTACTS and CALL_PHONE for calling by name, and the disclosure text Android shows for the accessibility service."
   app/src/debug/AndroidManifest.xml: "Debug-only declarations: the harness activity and the receiver that feeds recognised text into the overlay when the emulator has no microphone."
   app/src/debug/java/com/moaz/nabd/DebugBridge.kt: "Debug only. Feeds recognised text into the same handler a real recognition result would use, so the overlay can be tested on an emulator."
   app/src/debug/java/com/moaz/nabd/Harness.kt: "Debug only. The real screens and the real orb, pinned to an exact instant and state so the instrumented tests can photograph every stage."

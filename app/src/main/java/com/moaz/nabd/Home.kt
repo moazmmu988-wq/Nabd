@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -170,6 +171,167 @@ fun ResultCard(result: CommandResult, onUndo: () -> Unit) {
     }
 }
 
+// ---- the log, and the commands he just gave ---------------------------------
+
+/**
+ * One line of the on-phone log, split back into the three parts `NabdLog` wrote it from:
+ * "dd/MM HH:mm:ss · kind · what happened". The brain writes a command as «the words → what came
+ * of them», so the words he actually said can be read back and run again.
+ */
+data class LogLine(val time: String, val kind: String, val body: String) {
+
+    /** The words of a command, when this line is one. Null for the screen and cursor lines. */
+    val command: String?
+        get() = if (kind in COMMAND_KINDS) body.substringBefore(" → ").trim().takeIf { it.isNotEmpty() } else null
+
+    val tone: Color
+        get() = when (kind) {
+            "تم" -> Success
+            "مرفوض", "خطأ" -> Danger
+            "لمسة", "تمرير", "بحث" -> ActionBlue
+            "مؤشر", "تعليم" -> Amber
+            "صوت", "إشعارات" -> Gold
+            else -> Muted
+        }
+}
+
+private val COMMAND_KINDS = setOf("تم", "مرفوض", "خطأ")
+
+/** Newest first, the way `NabdLog` keeps them. Nothing here leaves the phone. */
+fun readLog(ctx: android.content.Context, limit: Int = 60): List<LogLine> =
+    NabdLog.recent(ctx).take(limit).map { line ->
+        val parts = line.split(" · ", limit = 3)
+        when (parts.size) {
+            3 -> LogLine(parts[0], parts[1], parts[2])
+            2 -> LogLine(parts[0], parts[1], "")
+            else -> LogLine("", "", line)
+        }
+    }
+
+/** The last commands he gave, so the thing he just said is one press away from being said again. */
+fun recentCommands(ctx: android.content.Context, limit: Int = 3): List<LogLine> =
+    readLog(ctx, 40).mapNotNull { l -> l.command?.let { l to it } }.take(limit).map { it.first }
+
+/** The last three commands, each with the one button that matters: run it again. */
+@Composable
+fun RecentCommands(commands: List<LogLine>, onRepeat: (String) -> Unit) {
+    val items = commands.mapNotNull { l -> l.command?.let { l to it } }
+    if (items.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            Text("آخر الأوامر", style = KpiLabelStyle, modifier = Modifier.padding(bottom = 6.dp))
+            for ((line, text) in items) {
+                GlassCard(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(line.tone))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text,
+                                style = BodyStyle.copy(color = Cream),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { contentDescription = "last:" + text }
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier.clip(RoundedCornerShape(50)).background(Gold.copy(alpha = 0.16f))
+                                .clickable { onRepeat(text) }.padding(horizontal = 10.dp, vertical = 4.dp)
+                                .semantics { contentDescription = "repeat:" + text }
+                        ) { Text("كرر", style = GoldTextStyle) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The log, on a screen. `NabdLog` has been writing it since the beginning and nothing showed it,
+ * so a wrong action or a dead circle could only be guessed at. Every line is here, newest first,
+ * with what kind it was, and it can be cleared.
+ */
+@Composable
+fun LogSheet(onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        GlassCard(Modifier.fillMaxWidth()) { LogBody(onClose) }
+    }
+}
+
+/**
+ * The log's own content, with no window around it, so the same thing can be a sheet from the home
+ * screen today and a tab of its own the day someone adds the fourth tab.
+ */
+@Composable
+fun LogBody(onClose: (() -> Unit)? = null) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var bump by remember { mutableStateOf(0) }
+    var askClear by remember { mutableStateOf(false) }
+    val lines = remember(bump) { readLog(ctx) }
+    Column(Modifier.padding(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("السجل", style = ScreenTitleStyle)
+            Row {
+                MiniChip("تحديث", "log-refresh", Gold) { bump++ }
+                Spacer(Modifier.width(6.dp))
+                MiniChip(if (askClear) "متأكد؟" else "امسح", "log-clear", Danger) {
+                    if (askClear) {
+                        NabdLog.clear(ctx)
+                        askClear = false
+                        bump++
+                    } else {
+                        askClear = true
+                    }
+                }
+            }
+        }
+        Text(
+            if (lines.isEmpty()) "السجل فاضي."
+            else "آخر ${lines.size} حاجة حصلت على التليفون. مفيش حاجة بتطلع من الجهاز.",
+            style = SmallStyle
+        )
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+            for (l in lines) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Box(Modifier.padding(top = 5.dp).size(6.dp).clip(CircleShape).background(l.tone))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(l.kind + " · " + l.time, style = SmallStyle.copy(color = l.tone))
+                        Text(l.body, style = BodyStyle)
+                    }
+                }
+            }
+        }
+        if (onClose != null) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().clickable { onClose() }.padding(8.dp)
+                    .semantics { contentDescription = "log-close" },
+                contentAlignment = Alignment.Center
+            ) { Text("اقفل", style = SmallStyle) }
+        }
+    }
+}
+
+@Composable
+private fun MiniChip(label: String, desc: String, tone: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(tone.copy(alpha = 0.16f))
+            .border(1.dp, tone.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .clickable { onClick() }.padding(horizontal = 10.dp, vertical = 5.dp)
+            .semantics { contentDescription = desc }
+    ) { Text(label, style = SmallStyle.copy(color = tone)) }
+}
+
 @Composable
 fun CommandPill(onSubmit: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
@@ -256,6 +418,136 @@ fun ActionChip(label: String, desc: String, active: Boolean = false, onClick: ()
     ) { Text(label, style = if (active) GoldTextStyle else GoldTextStyle.copy(color = Gold.copy(alpha = 0.85f))) }
 }
 
+// ---- what it reads, what it sends, what stays ---------------------------------
+
+/**
+ * The plain answer to the question an always-open microphone raises. Every line here is what the
+ * code does, not what it is meant to do. If a change alters what is read, what is sent, or what is
+ * kept, this page moves in the same push, or it becomes a lie.
+ */
+@Composable
+fun PrivacySheet(onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose) {
+        GlassCard(Modifier.fillMaxWidth()) { PrivacyBody(onClose) }
+    }
+}
+
+@Composable
+fun PrivacyBody(onClose: (() -> Unit)? = null) {
+    Column(Modifier.padding(16.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("🔒 الخصوصية", style = ScreenTitleStyle)
+            MiniChip("اقفل", "privacy-close", Gold) { onClose?.invoke() }
+        }
+        Text("نَبْض شغال على تليفونك، والكلام ده كله صريح.", style = SmallStyle)
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+            PrivacyHeading("اللي بيقراه")
+            PrivacyLine("الميكروفون: بيسمع طول ما الدايرة شغالة، أو لما تدوس على الدايرة في التطبيق، وبطّل أول ما تقفلها.")
+            PrivacyLine("الشاشة: بيقرا اللي مكتوب عليها وقت ما ينفّذ أمر على تطبيق تاني، عشان يعرف يدوس فين. القراية دي على التليفون ومش بتتبعت.")
+            PrivacyLine("الإشعارات: بس لو فعّلت «إشعارات الفون» بنفسك. بيتقرا اللي على الشاشة وقت ما تسأله، ومفيش إشعارات بتتسجل.")
+            PrivacyLine("مفيش صور ولا تسجيل شاشة: مفيش سكرين شوت ولا فيديو بيتاخد من شاشتك.")
+            PrivacyLine("جهات الاتصال: بس لما تقول «اتصل بـ…». بيقرا الاسم والرقم على التليفون عشان يعرف مين تقصد، والأسماء والأرقام مش بتتبعت لجوجل ولا بتتسجل.")
+            PrivacyLine("المكالمة: لو أديت إذن الاتصال بيتصل لوحده؛ ولو رفضت الإذن، بيفتح شاشة الاتصال والرقم جواها ويسيب الدوسة عليك.")
+            PrivacyHeading("اللي بيروح لجوجل")
+            PrivacyLine("كلامك بعد ما يتحول لنص، أو الصوت نفسه لو حصل عن طريق التعرف على الكلام.")
+            PrivacyLine("آخر ١٠ تبادلات بينكم: سؤالك وردّ نَبْض، عشان يفهم «طب وليه؟» و«كررها».")
+            PrivacyLine("التفضيلات اللي قلتها عن نفسك، زي «خلي ردودك قصيرة» أو «خلي الصوت واطي»: بتتبعت زي ما قلتها.")
+            PrivacyLine("الأوامر اللي علّمتهاله بإيدك: نص الأمر بس، لحد ٢٠ أمر. مكان الدوس على الشاشة ومعرّف العنصر واسم التطبيق مش بيتبعتوا.")
+            PrivacyLine("التاريخ واليوم والساعة، عشان يعرف «بكرة» و«الجمعة الجاية».")
+            PrivacyLine("الرد نفسه وقت ما بيتحول لصوت طبيعي. من غير نت بيتكلم بصوت التليفون.")
+            PrivacyLine("تحويل كلامك لنص بيعمله التعرف على الكلام بتاع أندرويد، واللي في أغلب التليفونات بيبعت الصوت لجوجل. ده جزء من النظام مش من نَبْض.")
+            PrivacyLine("مفتاح جوجل اللي شغال بيه مدسوس جوه ملف التطبيق، فأي حد يفك الملف يلاقيه ويستهلك حصتك.")
+            PrivacyLine("ومش بيتبعت: قايمة تطبيقاتك، وعدد مرات فتحك ليها، ومصاريفك ومهامك، ونص الشاشة اللي طلبت تقراه لك.")
+            PrivacyLine("بس خد بالك: أي حاجة نَبْض قالها لك، زي ملخص الشاشة أو الإشعارات، بتبقى جزء من آخر ١٠ تبادلات، فبتتبعت مع السؤال اللي بعده.")
+            PrivacyHeading("اللي بيفضل على التليفون")
+            PrivacyLine("مصاريفك ومهامك وتذكيراتك: قاعدة بيانات على التليفون.")
+            PrivacyLine("السجل: آخر ٦٠ سطر، وتقدر تمسحه من شاشة «السجل».")
+            PrivacyLine("الدروس اللي علّمتهاله، وأسماء التطبيقات اللي علّمتهالك: محفوظة على التليفون.")
+            PrivacyLine("قايمة تطبيقاتك، والتطبيقات اللي بتفتحها وعدد المرات: بتتقري على التليفون عشان يقترحها، ومش بتتبعت.")
+            PrivacyLine("آخر ٤٠ رد: في ذاكرة التطبيق بس، عشر دقايق، وبيتمسحوا لما يقفل.")
+            PrivacyLine("مفيش حساب ومفيش سيرفر بتاعنا: مفيش حاجة بتروح لسيرفر خاص بنَبْض، لأنه مفيش سيرفر.")
+            PrivacyHeading("إزاي توقفه")
+            PrivacyLine("اقفل الدايرة من الإشعار أو من التطبيق: الميكروفون بيتقفل.")
+            PrivacyLine("التحكم في الفون: بيتقفل من إعدادات الوصول في التليفون.")
+            PrivacyLine("الإشعارات: من إعدادات الوصول للإشعارات.")
+        }
+        if (onClose != null) {
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().clickable { onClose() }.padding(8.dp)
+                    .semantics { contentDescription = "privacy-close-bottom" },
+                contentAlignment = Alignment.Center
+            ) { Text("اقفل", style = SmallStyle) }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyHeading(text: String) {
+    Text(text, style = GoldLabelStyle, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+}
+
+@Composable
+private fun PrivacyLine(text: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Box(Modifier.padding(top = 6.dp).size(4.dp).clip(CircleShape).background(Gold.copy(alpha = 0.7f)))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = BodyStyle)
+    }
+}
+
+/** The way in, on the home screen itself: a microphone he cannot switch off needs a page he can read. */
+@Composable
+fun PrivacyCard(onOpen: () -> Unit) {
+    GlassCard(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { onOpen() }.padding(14.dp)
+                .semantics { contentDescription = "open-privacy" },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("🔒 إيه اللي بيتقرا وبيتبعت؟", style = LabelStyle.copy(color = Cream))
+                Text("الميكروفون، الشاشة، وجوجل، في صفحة واحدة.", style = SmallStyle)
+            }
+            Text("‹", style = GoldTextStyle)
+        }
+    }
+}
+
+/**
+ * His most-used apps, in the order the brain counted them. The count and the ordering are the
+ * brain's; this only shows them, and opens one when he presses it. An empty list draws nothing,
+ * which is what happens until the brain exposes the count: a made-up order here would be worse
+ * than no row at all.
+ */
+@Composable
+fun FrequentApps(apps: List<String>, onOpen: (String) -> Unit) {
+    if (apps.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            Text("أكتر تطبيقاتك", style = KpiLabelStyle, modifier = Modifier.padding(bottom = 6.dp))
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (a in apps) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(CardDark)
+                            .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(50))
+                            .clickable { onOpen(a) }.padding(horizontal = 12.dp, vertical = 6.dp)
+                            .semantics { contentDescription = "app:" + a }
+                    ) { Text(a, style = ChipStyle) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun ChipRow(onChip: (String) -> Unit) {
     Row(
@@ -316,20 +608,41 @@ fun HomeTab(
     onToggleVoice: () -> Unit = {},
     onToggleControl: () -> Unit = {},
     onToggleNotify: () -> Unit = {},
-    frozenOrbMs: Long? = null
+    frozenOrbMs: Long? = null,
+    /** The apps he opens most, in the brain's order. Empty until the brain counts them. */
+    frequent: List<String> = emptyList()
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // The in-app version of the floating circle's deaf window: without the microphone permission
+    // the orb is on screen and cannot hear him, so it must not look like it can. It is re-checked
+    // whenever the state changes, which is when he has just granted the permission and pressed it.
+    val micReady = remember(orbState) {
+        ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    var showLog by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text("نَبْض", style = TitleStyle)
                 Text(todayLabel(), style = SubStyle)
             }
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(CardDark.copy(alpha = 0.8f))
-                    .border(1.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(50))
-                    .clickable { onReplay() }.padding(horizontal = 12.dp, vertical = 6.dp)
-                    .semantics { contentDescription = "replay-intro" }
-            ) { Text("✦ عرض الدخول", style = GoldTextStyle) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(CardDark.copy(alpha = 0.8f))
+                        .border(1.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(50))
+                        .clickable { showLog = true }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "open-log" }
+                ) { Text("🗒 السجل", style = GoldTextStyle) }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(50)).background(CardDark.copy(alpha = 0.8f))
+                        .border(1.dp, Gold.copy(alpha = 0.4f), RoundedCornerShape(50))
+                        .clickable { onReplay() }.padding(horizontal = 12.dp, vertical = 6.dp)
+                        .semantics { contentDescription = "replay-intro" }
+                ) { Text("✦ عرض الدخول", style = GoldTextStyle) }
+            }
         }
 
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -375,23 +688,36 @@ fun HomeTab(
                     state = orbState,
                     pressed = false,
                     modifier = Modifier.fillMaxSize(),
-                    frozenAtMs = frozenOrbMs
+                    frozenAtMs = frozenOrbMs,
+                    muted = !micReady
                 )
             }
         }
+        // The words follow the drawing, not the other way round: the state's own line wins, and
+        // only a live transcript may replace it. The status line can never lag behind the orb.
+        val line = orbState.statusLine(status, muted = !micReady)
         Text(
-            status,
+            line,
             style = LabelStyle.copy(color = orbState.labelColor),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "status:$status" },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "status:$line" },
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
         Spacer(Modifier.height(12.dp))
-        if (result != null) ResultCard(result, onUndo)
+        // Nothing from the last command stays on screen while a new one is running: the card is
+        // the answer to what he just asked, so it appears when there is an answer again.
+        if (result != null && !orbState.inFlight) ResultCard(result, onUndo)
+        // History is a different thing from the answer: it says what he said, and it can be said
+        // again with one press.
+        RecentCommands(remember(orbState, result) { recentCommands(ctx) }, onCommand)
         CommandPill(onCommand)
+        FrequentApps(frequent) { onCommand("افتح " + it) }
         ChipRow(onCommand)
         KpiRow(store)
+        PrivacyCard { showPrivacy = true }
         Spacer(Modifier.height(110.dp))
     }
+    if (showLog) LogSheet(onClose = { showLog = false })
+    if (showPrivacy) PrivacySheet(onClose = { showPrivacy = false })
 }
 
 @Composable
