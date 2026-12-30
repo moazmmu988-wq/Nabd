@@ -1,11 +1,11 @@
-# docs/SPLIT.md — four owners, no shared files, no overlap
+# docs/SPLIT.md — five owners, no shared files, no overlap
 
 Every file in this repository belongs to exactly one owner below, or to the shared list that goes
 through main. The lists are taken from [`TREE.md`](../TREE.md), so they cannot drift from what is
 really in the repo: a file that is added and not listed here shows up in `TREE.md` as **UNMAPPED**,
 and `docs/owners.yml` is where it gets fixed.
 
-48 files owned by the four workers, 15 shared, 63 in the repo.
+48 files owned by the five workers, 15 shared, 63 in the repo.
 
 ## The rule, in one line
 
@@ -29,7 +29,7 @@ The look and the motion: the orb, the opening sequence, the palette, the home sc
 - `app/src/main/res/values/strings.xml`
 - `app/src/main/res/values/themes.xml`
 
-Reads from other areas, and must not edit them: execution-and-brain (Commands.kt, Data.kt)
+Reads from other areas, and must not edit them: execution-and-brain (Commands.kt, Data.kt, NabdLog.kt)
 
 ## 2. `overlay-and-voice` — 5 files
 
@@ -41,7 +41,7 @@ The floating orb that lives over other apps and the voice around it: the window,
 - `app/src/main/java/com/moaz/nabd/WakeWord.kt`
 - `app/src/main/java/com/moaz/nabd/Speech.kt`
 
-Reads from other areas, and must not edit them: app-shell-and-tests (MainActivity.kt); execution-and-brain (Commands.kt, Data.kt, Gemini.kt, Lessons.kt, NabdAccessibility.kt, NabdLog.kt); orb-and-design (Orb.kt, Theme.kt)
+Reads from other areas, and must not edit them: app-shell (MainActivity.kt); execution-and-brain (Commands.kt, Data.kt, Gemini.kt, Lessons.kt, NabdAccessibility.kt, NabdLog.kt); orb-and-design (Orb.kt, Theme.kt)
 
 ## 3. `execution-and-brain` — 14 files
 
@@ -62,18 +62,22 @@ What it understands and what it can do on the screen: the accessibility service 
 - `app/src/main/java/com/moaz/nabd/NabdLog.kt`
 - `app/src/main/res/xml/nabd_accessibility.xml`
 
-Reads from other areas, and must not edit them: app-shell-and-tests (MainActivity.kt); orb-and-design (Theme.kt); overlay-and-voice (Cursor.kt, OverlayService.kt)
+Reads from other areas, and must not edit them: app-shell (MainActivity.kt); orb-and-design (Theme.kt); overlay-and-voice (Cursor.kt, OverlayService.kt)
 
-## 4. `app-shell-and-tests` — 17 files
+## 4. `app-shell` — 3 files
 
-The app around the app: the activity, the permissions and manifests it declares, the debug harness, and every test that proves the rest works. This owner also runs the instrumented suite when a change needs it.
+The app when it is on screen and what it is allowed to do: the activity, the permission requests, and the two manifests that declare every service, receiver and permission the app has.
 
 - `app/src/main/java/com/moaz/nabd/MainActivity.kt`
 - `app/src/main/AndroidManifest.xml`
 - `app/src/debug/AndroidManifest.xml`
-- `app/src/debug/java/com/moaz/nabd/DebugBridge.kt`
-- `app/src/debug/java/com/moaz/nabd/Harness.kt`
-- `app/src/androidTest/assets/voice_test.wav`
+
+Reads from other areas, and must not edit them: execution-and-brain (Commands.kt, Data.kt, Gemini.kt, NabdAccessibility.kt, NabdNotifications.kt, TimerService.kt); orb-and-design (Home.kt, Orb.kt, Splash.kt, Theme.kt); overlay-and-voice (OverlayService.kt, Voice.kt); tests (DebugBridge.kt, Harness.kt)
+
+## 5. `tests` — 14 files
+
+Proof instead of belief: every unit and instrumented test, plus the debug harness and the debug bridge the instrumented tests drive. This area writes no app behaviour; it exists so nothing reaches him unproven.
+
 - `app/src/androidTest/java/com/moaz/nabd/AccessibilityTest.kt`
 - `app/src/androidTest/java/com/moaz/nabd/FlowTest.kt`
 - `app/src/androidTest/java/com/moaz/nabd/GeminiLiveTest.kt`
@@ -83,10 +87,24 @@ The app around the app: the activity, the permissions and manifests it declares,
 - `app/src/androidTest/java/com/moaz/nabd/OverlayWindowTest.kt`
 - `app/src/androidTest/java/com/moaz/nabd/SplashTest.kt`
 - `app/src/androidTest/java/com/moaz/nabd/VoiceTest.kt`
+- `app/src/androidTest/assets/voice_test.wav`
 - `app/src/test/java/com/moaz/nabd/UnitTest.kt`
 - `app/src/test/java/com/moaz/nabd/WakeWordTest.kt`
+- `app/src/debug/java/com/moaz/nabd/DebugBridge.kt`
+- `app/src/debug/java/com/moaz/nabd/Harness.kt`
 
-Reads from other areas, and must not edit them: execution-and-brain (AppKnowledge.kt, Apps.kt, Commands.kt, Data.kt, Gemini.kt, NabdAccessibility.kt, NabdLog.kt, NabdNotifications.kt, Numbers.kt, SettingsScreens.kt, TimerService.kt); orb-and-design (Home.kt, Orb.kt, Splash.kt, Theme.kt); overlay-and-voice (OverlayService.kt, Speech.kt, Voice.kt, WakeWord.kt)
+Reads from other areas, and must not edit them: execution-and-brain (AppKnowledge.kt, Apps.kt, Commands.kt, Data.kt, Gemini.kt, NabdAccessibility.kt, NabdLog.kt, Numbers.kt, SettingsScreens.kt); orb-and-design (Home.kt, Orb.kt, Splash.kt, Theme.kt); overlay-and-voice (OverlayService.kt, Speech.kt, Voice.kt, WakeWord.kt)
+
+## The two areas that do not write app code
+
+They exist so nothing reaches him unproven. They are part of the team, not a courtesy:
+
+- `tests` owns the tests and the debug harness above. It writes the proof that a change does what
+  it says, and it owns no app behaviour.
+- `verification` owns no files at all. It runs the emulator, reads the logs and the screenshots, and
+  says whether a build actually did the thing on a real Android, instead of trusting a green tick.
+
+A change is not done when it compiles. It is done when one of these two has shown it working.
 
 ## Shared — goes through main, owned by no worker
 

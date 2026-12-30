@@ -17,8 +17,9 @@ has to erase.
 
 ## The areas
 
-[`docs/SPLIT.md`](SPLIT.md) is the working split: four owners and the exact files each one holds,
-plus the shared list that goes through main.
+[`docs/SPLIT.md`](SPLIT.md) is the working split: the owners and the exact files each one holds,
+plus the shared list that goes through main. Two of them do not write app code: `tests` writes the
+proof, and `verification` owns no files and proves a build on a real Android.
 
 Each area in `docs/owners.yml` is a set of paths and one owner. The current split is in `docs/owners.yml`; the table
 in `TREE.md` shows it with file counts. In short:
@@ -29,8 +30,8 @@ in `TREE.md` shows it with file counts. In short:
 | `overlay-and-voice` | the floating orb service, the cursor, the mic, the speaker, the wake word |
 | `execution` | the accessibility service, app knowledge, Settings screens, device state, lessons |
 | `brain` | commands, numbers, Gemini, the store, the timer service, notifications, the log |
-| `app-shell` | `MainActivity`, the manifests, the debug harness |
-| `tests` | `app/src/test`, `app/src/androidTest` |
+| `app-shell` | `MainActivity`, the two manifests |
+| `tests` | every test, the debug harness and the debug bridge |
 | `shared` | build files, CI, `keys/`, `docs/`, `tools/`, `README.md`. Owned by main |
 
 ## The rules

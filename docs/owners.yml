@@ -71,19 +71,19 @@ areas:
       - app/src/main/java/com/moaz/nabd/NabdNotifications.kt
       - app/src/main/java/com/moaz/nabd/NabdLog.kt
   - id: app-shell
-    title: The activity, the permissions, the manifests, the debug harness
+    title: The activity, the permissions and the manifests it declares
     owner: app-shell
     paths:
       - app/src/main/java/com/moaz/nabd/MainActivity.kt
       - app/src/main/AndroidManifest.xml
       - app/src/debug/AndroidManifest.xml
-      - app/src/debug/java/com/moaz/nabd/**
   - id: tests
-    title: Unit and instrumented tests
+    title: Every test, and the debug harness and bridge the tests drive
     owner: tests
     paths:
       - app/src/test/**
       - app/src/androidTest/**
+      - app/src/debug/java/com/moaz/nabd/**
   - id: shared
     title: Build, CI, the map itself. Main owns these; ask before editing.
     owner: main
