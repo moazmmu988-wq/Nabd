@@ -89,6 +89,24 @@ class OverlayService : Service() {
             ctx.stopService(Intent(ctx, OverlayService::class.java))
         }
 
+        /**
+         * A step of the cursor, drawn in the orb's own overlay window. That window is proven on
+         * his phone, so the cursor shows even where the accessibility window is refused.
+         * @return false when the orb is not running, so the caller can carry on without it.
+         */
+        fun cursorStep(
+            x: Float,
+            y: Float,
+            kind: CursorView.Kind,
+            height: Float,
+            step: String?,
+            onTap: () -> Unit
+        ): Boolean {
+            val s = active ?: return false
+            s.main.post { s.cursorStepNow(x, y, kind, height, step, onTap) }
+            return true
+        }
+
         /** Longer than any answer should take: a guard, not a schedule. */
         const val WORK_MAX_MS = 30_000L
     }
@@ -159,10 +177,59 @@ class OverlayService : Service() {
         runCatching { speaker.shutdown() }
         runCatching { orb?.parent?.let { parent -> wm?.removeView(parent as View) } }
         orb = null
+        dropCursor()
         OrbPos.clear()
         say = null
         scope.cancel()
         super.onDestroy()
+    }
+
+    // ---- the cursor, in this window -----------------------------------------
+
+    private var cursorView: CursorView? = null
+
+    private fun cursorStepNow(
+        x: Float,
+        y: Float,
+        kind: CursorView.Kind,
+        height: Float,
+        step: String?,
+        onTap: () -> Unit
+    ) {
+        val manager = wm ?: getSystemService(WindowManager::class.java)
+        if (manager == null) { onTap(); return }
+        var view = cursorView
+        if (view == null) {
+            val v = CursorView(this)
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                else
+                    @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            )
+            lp.gravity = Gravity.TOP or Gravity.START
+            val added = runCatching { manager.addView(v, lp) }
+            if (added.isFailure) {
+                NabdLog.record(this, "مؤشر", "نافذة الدايرة رفضت المؤشر: " + (added.exceptionOrNull()?.message ?: "?"))
+                onTap()
+                return
+            }
+            cursorView = v
+            view = v
+        }
+        view.runTo(x, y, kind, height, step, onTap)
+    }
+
+    private fun dropCursor() {
+        val v = cursorView ?: return
+        cursorView = null
+        runCatching { wm?.removeView(v) }
     }
 
     // ---- the window ---------------------------------------------------------
@@ -295,7 +362,9 @@ class OverlayService : Service() {
     }
 
     private fun listen() {
-        if (stopping || phase == Phase.WORK) return
+        // The mic stays open through the answer too: what it hears while نَبْض is speaking is
+        // ignored, but the moment the answer ends it is already listening again.
+        if (stopping) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             setOrb(OrbState.ERROR)
             notify("التعرف على الكلام مش متاح على الجهاز")
@@ -331,16 +400,18 @@ class OverlayService : Service() {
         override fun onResults(p: Bundle?) {
             misses = 0
             val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-            when {
-                phase == Phase.WAKE && WakeWord.matches(t) -> {
-                    val cmd = WakeWord.command(t)
-                    if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
+            when (phase) {
+                Phase.WAKE -> {
+                    if (WakeWord.matches(t)) {
+                        val cmd = WakeWord.command(t)
+                        if (cmd.isNotBlank()) runCommand(cmd) else wakeUp()
+                    } else scheduleListen(GAP_MS)
                 }
-                phase == Phase.WAKE -> scheduleListen(GAP_MS)
                 // After the wake word the next thing said is the command, but a stray syllable
                 // is not: it goes back to waiting instead of answering noise.
-                t.trim().length < 3 -> backToWaiting(GAP_MS)
-                else -> runCommand(t)
+                Phase.COMMAND -> if (t.trim().length < 3) backToWaiting(GAP_MS) else runCommand(t)
+                // While it is answering, what it hears is its own voice. Never a command.
+                Phase.WORK -> scheduleListen(GAP_MS)
             }
         }
 
@@ -417,6 +488,7 @@ class OverlayService : Service() {
         pending = null
         runCatching { rec?.cancel() }
         setOrb(OrbState.THINKING)
+        scheduleListen(GAP_MS)
         scope.launch {
             try {
             val res = withContext(Dispatchers.IO) { runCatching { brain.run(text) }.getOrElse { CommandResult(false, "حصلت مشكلة", "مقدرتش أنفّذ الأمر", Danger) } }
@@ -440,7 +512,8 @@ class OverlayService : Service() {
                 }
             }
             speaker.speak(spoken) {
-                main.postDelayed({ if (!stopping) backToWaiting(GAP_MS) }, GAP_MS)
+                // No wait after the voice: it is listening again the moment it stops talking.
+                if (!stopping) backToWaiting(0L)
             }
             } catch (t: Throwable) {
                 // The orb lives in this process: an answer that fails must still give the mic back.

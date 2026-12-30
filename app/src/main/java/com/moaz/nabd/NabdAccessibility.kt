@@ -372,12 +372,17 @@ class NabdAccessibility : AccessibilityService() {
     }
 
     private fun moveCursor(x: Float, y: Float, height: Float, kind: CursorView.Kind, step: String?, then: () -> Unit) {
-        if (!ensureCursor()) {
-            // No cursor: the step still happens, and the answer says why nothing was drawn.
-            then()
+        if (ensureCursor()) {
+            cursor?.runTo(x, y, kind, height, step, then) ?: then()
             return
         }
-        cursor?.runTo(x, y, kind, height, step, then) ?: then()
+        // This phone refuses the accessibility window. The orb's own window is proven on it, so
+        // the cursor is drawn there instead of never appearing.
+        if (OverlayService.cursorStep(x, y, kind, height, step, then)) {
+            cursorProblem = null
+            return
+        }
+        then()
     }
 
     /** «الهدف مش موجود»: the cursor shows its question mark where the thing should have been. */
