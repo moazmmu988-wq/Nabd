@@ -3,6 +3,14 @@ name: build
 on:
   push:
     branches: [ main ]
+    # A docs, map or tree push changes nothing the app is built from. Leaving it out here means
+    # such a push never starts this workflow, so it can never cancel a build that is running.
+    paths-ignore:
+      - 'docs/**'
+      - 'tools/**'
+      - 'TREE.md'
+      - 'README.md'
+      - '.github/workflows/tree.yml'
   workflow_dispatch:
 
 permissions:
@@ -24,15 +32,27 @@ jobs:
           java-version: '17'
       - name: Android SDK
         run: |
+          if [ -d "$ANDROID_HOME/platforms/android-35" ] && [ -d "$ANDROID_HOME/build-tools/35.0.0" ]; then
+            echo "android-35 and build-tools 35.0.0 are already on this runner; nothing to install"
+            exit 0
+          fi
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0" 2>&1 | tail -2 || true
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - name: Unit tests
-        run: gradle :app:testDebugUnitTest -Pnabd.geminiKey="${{ secrets.GEMINI_API_KEY }}" --no-daemon --stacktrace
-      - name: Assemble
-        run: gradle :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest -Pnabd.geminiKey="${{ secrets.GEMINI_API_KEY }}" --no-daemon --stacktrace
+          # Keep the downloaded Gradle, the dependency cache and the build cache between runs,
+          # and read them on every run (not only on main).
+          cache-read-only: false
+          # Drop stale files before saving the cache, so it stays small and restores fast.
+          gradle-home-cache-cleanup: true
+      # One Gradle run, not two. The second invocation used to pay for its own configuration and
+      # its own JVM, and both re-ran whatever the other had just done. The daemon stays up so the
+      # build cache in ~/.gradle is warm for the whole job.
+      - name: Test and assemble
+        run: |
+          gradle :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest \
+            -Pnabd.geminiKey="${{ secrets.GEMINI_API_KEY }}" --stacktrace
       - name: Stage APKs
         run: |
           mkdir -p out
@@ -59,6 +79,20 @@ jobs:
           body: "أحدث نسخة من تطبيق نَبْض. حمّل nabd.apk وثبته."
           files: out/nabd.apk
           make_latest: true
+
+      # The asset above is always the newest APK, but the `latest` tag itself is only created
+      # once: it stayed on the first commit ever built. Move it to this commit so the release
+      # page and the tag tell the truth about what the APK contains.
+      - name: Point the latest tag at the commit this APK was built from
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sS -X PATCH \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/git/refs/tags/latest" \
+            -d "{\"sha\":\"${{ github.sha }}\",\"force\":true}" > /dev/null \
+            || echo "the latest tag could not be moved; the APK and its download link are unaffected"
 
   emulator:
     needs: build
@@ -95,7 +129,10 @@ jobs:
             adb shell settings put global transition_animation_scale 1.0 || true
             adb shell settings put global animator_duration_scale 1.0 || true
             adb shell input keyevent 82 || true
-            sleep 25
+            for i in $(seq 1 25); do
+              if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then break; fi
+              sleep 1
+            done
             adb install -r apks/nabd-debug.apk || true
             adb install -r apks/nabd-androidTest.apk || true
             adb shell pm grant com.moaz.nabd android.permission.RECORD_AUDIO || true

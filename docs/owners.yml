@@ -98,6 +98,7 @@ areas:
       - tools/**
       - README.md
       - TREE.md
+      - .gitignore
 
 files:
   # --- the map and the build
@@ -106,11 +107,12 @@ files:
   docs/TEAM.md: "The working rules: who edits what, how a new file gets documented, and how the tree stays true."
   tools/tree.py: "Reads the working tree and docs/owners.yml and writes TREE.md. Standard library only, no build dependency, so it can never block the APK."
   README.md: "What نَبْض is, the APK link, the motion spec, the voice flow and the tests."
-  .github/workflows/build.yml: "The app build: unit tests, release and debug APKs, publish to the latest release, then the emulator suite on API 33."
+  .gitignore: "Build output, caches and local junk that must never be committed."
+  .github/workflows/build.yml: "The app build: one Gradle run for tests and all three APKs, publish to the latest release with the tag moved to this commit, then the emulator suite on API 33. Docs and map pushes are excluded so they never start or cancel a build."
   .github/workflows/tree.yml: "Regenerates TREE.md on every push and commits it back. Separate from the app build and allowed to fail, so it can never block a release."
   build.gradle.kts: "Root Gradle file: the Android and Kotlin plugins, applied by the app module."
   settings.gradle.kts: "Gradle settings: repositories and the single app module."
-  gradle.properties: "Gradle memory and AndroidX flags."
+  gradle.properties: "Gradle memory, AndroidX flags, and the build cache that lets CI skip a task whose inputs have not changed."
   app/build.gradle.kts: "The app module: package, SDK levels, the release signing key, the Gemini key injected from the CI secret, and the dependencies."
   app/proguard-rules.pro: "ProGuard rules, kept empty because minify is off."
   keys/nabd.jks: "The release signing key. Fixed since the first build so a new APK installs over the old one. Secret: never replace it."
@@ -172,6 +174,7 @@ files:
   app/src/androidTest/java/com/moaz/nabd/FlowTest.kt: "Drives the app with real taps and checks the screens it lands on."
   app/src/androidTest/java/com/moaz/nabd/VoiceTest.kt: "Checks recording, the WAV it produces and the speaker."
   app/src/androidTest/java/com/moaz/nabd/GeminiLiveTest.kt: "A real text exchange and a real audio exchange with the live Gemini API from the device."
+  app/src/androidTest/java/com/moaz/nabd/LoopProofTest.kt: "Photographs the listening loop and the cursor: a command finishes, the orb goes back to listening and the next command is picked up, and the ring travels to a real element with the tap landing on it. Feeds text through the debug receiver because the emulator has no microphone."
   app/src/androidTest/java/com/moaz/nabd/AccessibilityTest.kt: "Checks the accessibility service against a real device: what it sees, and that the published Settings actions exist."
   app/src/androidTest/java/com/moaz/nabd/OverlayWindowTest.kt: "Checks that the floating orb window really is drawn over another app."
   app/src/androidTest/java/com/moaz/nabd/OverlayMicTest.kt: "Checks that the overlay listens, hears an injected command and answers."

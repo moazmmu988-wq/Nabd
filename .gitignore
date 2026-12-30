@@ -1,0 +1,12 @@
+# Build output, caches and local junk. Nothing here is part of the app.
+build/
+out/
+.gradle/
+.kotlin/
+.cxx/
+__pycache__/
+*.pyc
+.idea/
+*.iml
+.DS_Store
+local.properties
