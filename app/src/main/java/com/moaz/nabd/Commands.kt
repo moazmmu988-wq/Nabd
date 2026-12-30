@@ -186,27 +186,58 @@ class NabdBrain(
         .replace('٠', '0').replace('١', '1').replace('٢', '2').replace('٣', '3').replace('٤', '4')
         .replace('٥', '5').replace('٦', '6').replace('٧', '7').replace('٨', '8').replace('٩', '9')
 
+    /**
+     * Numbers the way he says them: «مية وخمسين» is 150, «تلتمية» is 300, «خمسة وسبعين» is 75.
+     * The recogniser rarely writes digits, so the words have to add up.
+     */
+    private val NUM_WORDS = mapOf(
+        "صفر" to 0, "واحد" to 1, "واحدة" to 1, "اتنين" to 2, "اثنين" to 2, "تونة" to 2,
+        "تلاتة" to 3, "تلات" to 3, "ثلاثة" to 3, "اربعة" to 4, "أربعة" to 4, "خمسة" to 5,
+        "ستة" to 6, "سبعة" to 7, "تمانية" to 8, "ثمانية" to 8, "تسعة" to 9, "عشرة" to 10,
+        "حداشر" to 11, "احداشر" to 11, "اتناشر" to 12, "تلاتاشر" to 13, "اربعتاشر" to 14,
+        "خمستاشر" to 15, "ستاشر" to 16, "سبعتاشر" to 17, "تمنتاشر" to 18, "تسعتاشر" to 19,
+        "عشرين" to 20, "تلاتين" to 30, "ثلاثين" to 30, "اربعين" to 40, "خمسين" to 50,
+        "ستين" to 60, "سبعين" to 70, "تمانين" to 80, "تسعين" to 90,
+        "مية" to 100, "ميه" to 100, "ميتين" to 200, "تلتمية" to 300, "تلتميه" to 300,
+        "ربعمية" to 400, "خمسمية" to 500, "خمسميه" to 500, "ستمية" to 600, "سبعمية" to 700,
+        "تمنمية" to 800, "تسعمية" to 900, "ألف" to 1000, "الف" to 1000, "ألفين" to 2000
+    )
+
+    /** Adds up the words in the sentence: hundreds + tens + units, or null when there is none. */
+    fun wordsToNumber(text: String): Int? {
+        val tokens = text.split(Regex("[\\s،,.]+"))
+        var total = 0
+        var seen = false
+        for (t in tokens) {
+            val n = NUM_WORDS[t] ?: continue
+            seen = true
+            total += n
+        }
+        return if (seen) total else null
+    }
+
     private fun wordsNumber(s: String): Int? = when {
         s.contains("نص ساعة") -> 30
-        s.contains("ميتين") -> 200
-        s.contains("مية") -> 100
-        s.contains("خمسمية") -> 500
-        s.contains("ألف") || s.contains("الف") -> 1000
-        else -> null
+        else -> wordsToNumber(s)
     }
 
     /**
      * Nothing in a command may take the app down with it: an unexpected failure becomes an
      * answer, because the floating orb lives in this same process and would vanish with it.
      */
-    fun run(raw: String): CommandResult = try {
-        dispatch(raw)
-    } catch (t: Throwable) {
-        CommandResult(
-            false, "حصلت مشكلة",
-            "حصل خطأ وأنا بنفّذ الأمر، جرّب تاني أو بصيغة تانية.",
-            Danger
-        )
+    fun run(raw: String): CommandResult {
+        val result = try {
+            dispatch(raw)
+        } catch (t: Throwable) {
+            NabdLog.record(ctx, "خطأ", raw + " → " + (t.message ?: t.javaClass.simpleName))
+            CommandResult(
+                false, "حصلت مشكلة",
+                "حصل خطأ وأنا بنفّذ الأمر، جرّب تاني أو بصيغة تانية.",
+                Danger
+            )
+        }
+        NabdLog.record(ctx, if (result.ok) "تم" else "مرفوض", raw + " → " + result.detail)
+        return result
     }
 
     private fun dispatch(raw: String): CommandResult {
@@ -273,10 +304,14 @@ class NabdBrain(
             if (app != null && Apps.open(ctx, app)) {
                 return CommandResult(true, "تم التنفيذ • تطبيق", "فتحت " + app.label, Success)
             }
-            val seen = Apps.names(ctx).size
+            val all = Apps.all(ctx)
+            val near = all.filter {
+                Apps.norm(it.label).take(3).let { p -> p.isNotEmpty() && Apps.norm(spoken).contains(p) }
+            }.take(3).joinToString("، ") { it.label }
+            val hint = if (near.isBlank()) "" else " أقرب حاجة: $near."
             return CommandResult(
                 false, "لم أفهم الأمر بدقة",
-                "مش لاقي تطبيق اسمه «$spoken». شايف $seen تطبيق على الفون.",
+                "مش لاقي تطبيق اسمه «$spoken». شايف ${all.size} تطبيق على الفون.$hint",
                 Danger
             )
         }
@@ -368,6 +403,18 @@ class NabdBrain(
     private fun parseWhen(text: String): Long {
         val cal = Calendar.getInstance()
         val now = System.currentTimeMillis()
+        // «بعد ساعة» and «بعد ربع ساعة» are relative to now, not to nine in the morning.
+        if (text.contains("بعد")) {
+            val n = wordsToNumber(text) ?: 0
+            val minutes = when {
+                text.contains("نص ساعة") -> 30
+                text.contains("ربع ساعة") -> 15
+                text.contains("ساعة") -> if (n > 0) n * 60 else 60
+                text.contains("دقيقة") || text.contains("دقيقه") -> if (n > 0) n else 1
+                else -> 0
+            }
+            if (minutes > 0) return now + minutes * 60_000L
+        }
         var dayOffset = 0
         if (text.contains("بعد بكرة")) dayOffset = 2 else if (text.contains("بكرة")) dayOffset = 1
         var hour = 9
