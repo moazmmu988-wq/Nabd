@@ -232,6 +232,7 @@ class Speaker(private val ctx: Context) {
     private var ttsReady = false
     private val busy = AtomicBoolean(false)
     @Volatile private var generation = 0
+    @Volatile private var pendingDone: (() -> Unit)? = null
     @Volatile var lastSource = "none"
         private set
 
@@ -249,8 +250,8 @@ class Speaker(private val ctx: Context) {
                 runCatching { t.voices?.let { vs -> pickDeepest(vs)?.let { t.voice = it } } }
                 t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
-                    override fun onDone(utteranceId: String?) { busy.set(false) }
-                    override fun onError(utteranceId: String?) { busy.set(false) }
+                    override fun onDone(utteranceId: String?) = finishDevice()
+                    override fun onError(utteranceId: String?) = finishDevice()
                 })
             }
         }
@@ -302,22 +303,31 @@ class Speaker(private val ctx: Context) {
         lastSource = "device"
         t.setPitch(DEEP_PITCH)
         t.setSpeechRate(0.94f)
+        pendingDone = onDone
         val ok = runCatching {
             t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "nabd-$id")
         }.getOrDefault(-1)
         if (ok != TextToSpeech.SUCCESS) {
+            pendingDone = null
             busy.set(false)
             onDone?.invoke()
-            return
         }
-        main.postDelayed({
-            if (id == generation && !busy.get()) onDone?.invoke()
-        }, 60_000)
+    }
+
+    /** The engine finished the sentence: hand the turn back once, on the main thread. */
+    private fun finishDevice() {
+        busy.set(false)
+        main.post {
+            val cb = pendingDone
+            pendingDone = null
+            cb?.invoke()
+        }
     }
 
     private fun stopPlayback() {
         generation++
         busy.set(false)
+        pendingDone = null
         runCatching { tts?.stop() }
     }
 

@@ -13,7 +13,6 @@ class WakeWordTest {
         for (t in listOf(
             "يا نبض", "يانبض", "يا نَبْض", "هيا نبض", "ألو يا نبض", "يا نبظ", "يا نبد"
         )) {
-            if (t == "يا نبد") continue
             assertTrue(t, WakeWord.matches(t))
         }
     }

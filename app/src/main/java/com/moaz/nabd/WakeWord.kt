@@ -21,14 +21,14 @@ object WakeWord {
     /** «يا نبض» in the spellings the phone's recogniser actually returns, including نبظ. */
     fun matches(raw: String): Boolean {
         val n = normalize(raw)
-        if (n.contains("يانبض") || n.contains("يانبظ")) return true
-        return n.startsWith("يا") && (n.contains("نبض") || n.contains("نبظ"))
+        if (n.contains("يانبض") || n.contains("يانبظ") || n.contains("يانبد")) return true
+        return n.startsWith("يا") && (n.contains("نبض") || n.contains("نبظ") || n.contains("نبد"))
     }
 
     /** A command said in the same breath («يا نبض دفعت ٥٠ جنيه») keeps everything after the phrase. */
     fun command(raw: String): String {
         val clean = raw.replace(DIACRITICS, "")
-        val m = Regex("[ن][ب][ضظ]").find(clean) ?: return ""
+        val m = Regex("[ن][ب][ضظد]").find(clean) ?: return ""
         return clean.substring(m.range.last + 1).trim().trim(',', '،', '.', '؟', '!').trim()
     }
 }
