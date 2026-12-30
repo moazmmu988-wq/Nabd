@@ -108,7 +108,9 @@ enum class OrbState(val label: String) {
         this == HEARING -> "بسمع كلامك…"
         this == THINKING -> "بفهم الأمر…"
         this == ACTING -> "بنفّذ على الشاشة…"
-        this == WAITING -> "مستني منك دوسة"
+        // While it waits for him it usually has something to say: the line it is waiting on,
+        // «دوس على المكان اللي تقصده». The short form is only for when there is nothing else.
+        this == WAITING -> answer ?: "مستني منك دوسة"
         this == SPEAKING || this == SUCCESS -> answer
         this == ERROR -> answer ?: "مش عارف أعملها"
         else -> null
