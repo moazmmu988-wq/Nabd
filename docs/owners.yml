@@ -117,6 +117,7 @@ files:
   tools/fetch-apks.sh: "Puts the APKs under test into ./apks: the exact artifact of a named run, or a build of the branch when no run is named. Prints their sha256."
   tools/verify-emulator.py: "The eyes: installs one exact APK on an emulator, taps the real buttons, feeds a recognised sentence through the debug receiver, and photographs every state with timestamps. Reads and drives; it never edits the app."
   .github/workflows/verify.yml: "Runs the verifier: on a push to a verify branch, or by hand against any branch, and photographs what the APK actually does."
+  tools/emulator-suite.sh: "The emulator suite itself: installs the APKs, drives every test class, collects the screenshots, and fails the run only at the end. Called by one line in build.yml because the runner feeds that value to sh one line at a time."
   tools/tree.py: "Reads the working tree and docs/owners.yml and writes TREE.md. Standard library only, no build dependency, so it can never block the APK."
   README.md: "What نَبْض is, the APK link, the motion spec, the voice flow and the tests."
   .gitignore: "Build output, caches and local junk that must never be committed."
