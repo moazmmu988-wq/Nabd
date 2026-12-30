@@ -298,6 +298,12 @@ class TimerController(private val ctx: Context, private val store: Store) {
         cancel(s.id)
     }
 
+    /** The orb answers without the screen's one-second loop, so it asks the saved list itself. */
+    fun refreshNow() {
+        reload()
+        refresh()
+    }
+
     /** «كمّل التايمر»: the paused one on show carries on from where it stopped. */
     fun resumeShown(): NabdTimer? {
         reload()
@@ -1086,6 +1092,7 @@ class NabdBrain(
 
     /** «وقف المؤقت»: the one on show goes; the others keep running. */
     private fun stopTimers(): CommandResult {
+        timer.refreshNow()
         val shown = timer.timers.firstOrNull { it.running } ?: timer.timers.firstOrNull()
             ?: return CommandResult(true, "تم التنفيذ • مؤقت", "مفيش مؤقت شغال", Amber)
         timer.cancel(shown.id)
@@ -1101,6 +1108,7 @@ class NabdBrain(
 
     /** «فاضل كام على المؤقت»: the countdown itself, named, for every timer running. */
     private fun timeLeft(): CommandResult {
+        timer.refreshNow()
         val all = timer.timers
         if (all.isEmpty()) return CommandResult(true, "تم التنفيذ • مؤقت", "مفيش مؤقت شغال", Amber)
         val said = all.joinToString("، ") { t ->
