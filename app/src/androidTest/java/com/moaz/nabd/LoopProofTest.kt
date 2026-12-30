@@ -181,6 +181,11 @@ class LoopProofTest {
         )
         dev.executeShellCommand("settings put secure accessibility_enabled 1")
         startApp()
+        // Sent after the app is up, inside the process that runs the service: the switch is a
+        // static, so a force-stop after it would reset it and the recogniser would open the
+        // emulator's microphone, which is what takes the device down.
+        dev.executeShellCommand("am broadcast -n com.moaz.nabd/.DebugHeardReceiver -a com.moaz.nabd.DEBUG_NO_MIC")
+        Thread.sleep(400)
 
         var bound = false
         for (i in 0 until 30) {
