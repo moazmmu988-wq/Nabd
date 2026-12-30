@@ -188,6 +188,7 @@ files:
   app/src/androidTest/java/com/moaz/nabd/FlowTest.kt: "Drives the app with real taps and checks the screens it lands on."
   app/src/androidTest/java/com/moaz/nabd/VoiceTest.kt: "Checks recording, the WAV it produces and the speaker."
   app/src/androidTest/java/com/moaz/nabd/GeminiLiveTest.kt: "A real text exchange and a real audio exchange with the live Gemini API from the device."
+  app/src/androidTest/java/com/moaz/nabd/SpeakerTest.kt: "The speaker's contract, whichever voice plays: speak() never takes the app down however the synth threads use the stream, and the turn comes back exactly once even when there is no voice at all. The net under the two crashes that stranded replies tonight."
   app/src/androidTest/java/com/moaz/nabd/LoopProofTest.kt: "Photographs the listening loop and the cursor: a command finishes, the orb goes back to listening and the next command is picked up, and the ring travels to a real element with the tap landing on it. Feeds text through the debug receiver because the emulator has no microphone."
   app/src/androidTest/java/com/moaz/nabd/AccessibilityTest.kt: "Checks the accessibility service against a real device: what it sees, and that the published Settings actions exist."
   app/src/androidTest/java/com/moaz/nabd/OverlayWindowTest.kt: "Checks that the floating orb window really is drawn over another app."
